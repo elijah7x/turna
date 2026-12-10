@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "tag": "v0.1.2",
+  "files": {
+    "CLI/update_kit.py": "ada37959f9a6c7480cb81ee09ece7b91ebe094ed3658ca2e5c524f35d1093991",
+    "LICENSE": "1ea73c89b6b88d8f8dc49b95fe12ae07c0328bd47dc02ef060a4f2437e87eb61",
+    "Package.swift": "54d56f64f6ffad57628f9b97ea27838de45f409a9e44993c74527ac79e5c8416",
+    "README.md": "8e503b739a058dfc4ea9ccb0602920360c8223b5b14db9cb7d0a2f74406ae331",
+    "Sources/AppUpdateKit/AppBundleInstaller.swift": "0fda8b5002dfcc3b0fa92c59f6b98ff89383bdee6c6c85de11982d63ae8b536f",
+    "Sources/AppUpdateKit/AppUpdater.swift": "bc475d6c5f405158ac61e2be2df0b5a096653c406ab326400035c912e6aa3100",
+    "Sources/AppUpdateKit/ReleaseNotesDigest.swift": "c112750ec51d03e21263c7e335e70d94431d9f6933c7f79ab48dc5e721d75a3d",
+    "Sources/AppUpdateKit/UpdateChecker.swift": "328d558fe9ee9154ccc605517a5605dca0271ae0322b7c40f26280a1751450f2",
+    "Sources/AppUpdateKit/UpdateConfiguration.swift": "62d9bdd0f0c7f7f612883673b804d7bc65ab12d85291702bafb88345845d109d",
+    "Sources/AppUpdateKit/UpdateDownloader.swift": "cd8362a93984536cdcb1327d1aa94e327da72f67bc729d67cfadd3d82aa457f8",
+    "Sources/AppUpdateKit/UpdateFeed.swift": "17f27b5759bdf919f132e4c72b345cfa02fc7473bddeb9db054236923d381dee",
+    "TestVectors/version-and-channel-vectors.json": "471af123571833ddd5abc0929c5f68d14b69770a36cbc357b125d0ec56c60cdd"
+  }
+}

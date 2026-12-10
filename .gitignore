@@ -1,0 +1,41 @@
+# Artifact-kind ignore rules using **/ prefixes (never enumerate directory depth).
+# Do not use .gitignore to hide private credentials, screenshots, or installers;
+# keep those in the outer non-Git workspace directory.
+
+# XcodeGen & Xcode generated projects / user state
+**/*.xcodeproj
+**/*.xcworkspace
+**/xcuserdata/
+**/project.xcworkspace/
+**/*.xcscmblueprint
+**/*.xccheckout
+**/*.moved-aside
+
+# SwiftPM & Xcode build outputs
+**/build.noindex/
+**/.build/
+**/DerivedData/
+**/.swiftpm/
+**/*.hmap
+
+# Packaged app bundles & debug symbols
+**/*.app
+**/*.dSYM
+**/*.dSYM.zip
+**/*.dmg
+**/*.pkg
+
+# Test & coverage artifacts
+**/*.xcresult
+**/*.profraw
+**/*.profdata
+
+# macOS Finder & filesystem clutter
+**/.DS_Store
+**/.AppleDouble
+**/.LSOverride
+**/._*
+
+# Local environment overrides
+**/.env
+**/.env.*

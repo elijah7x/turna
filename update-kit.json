@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "name": "Turna",
+  "default_target": "macos",
+  "changelog": "CHANGELOG.md",
+  "sync": {
+    "destination": "Packages/AppUpdateKit"
+  },
+  "targets": {
+    "macos": {
+      "label": "Turna",
+      "project_yml": "project.yml",
+      "release_version_key": "TURNA_RELEASE_VERSION",
+      "git_tag_check": true
+    }
+  },
+  "feed": {
+    "schema": "flat-v1",
+    "urls": [
+      "https://elijah.ac.cn/turna/updates.json",
+      "https://elijah7x.github.io/turna/updates.json",
+      "https://raw.githubusercontent.com/elijah7x/turna/gh-pages/updates.json"
+    ],
+    "minimum_system_version": "15.0",
+    "allowed_download_hosts": [
+      "elijah.ac.cn",
+      "elijah7x.github.io",
+      "raw.githubusercontent.com",
+      "github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com"
+    ]
+  }
+}
