@@ -2236,15 +2236,7 @@ struct TurnaAccountCardView: View {
     // MARK: Calm Status / Quarantine Footer
 
     private var resolvedQuarantineActionURL: URL? {
-        guard let raw = account.quarantine?.actionURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty,
-              let url = URL(string: raw),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http"
-        else {
-            return nil
-        }
-        return url
+        account.quarantine?.resolvedActionURL(accountEmail: account.email)
     }
 
     @ViewBuilder

@@ -90,6 +90,72 @@ public struct QuarantineInfo: Codable, Equatable, Hashable, Sendable {
         self.quarantinedAt = quarantinedAt
         self.actionURL = actionURL
     }
+
+    public func resolvedActionURL(accountEmail: String?) -> URL? {
+        resolvedVerificationActionURL(rawURL: actionURL, accountEmail: accountEmail)
+    }
+}
+
+private let verificationQueryValueAllowedCharacters = CharacterSet(
+    charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+)
+
+public func resolvedVerificationActionURL(rawURL: String?, accountEmail: String?) -> URL? {
+    guard let trimmedRaw = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !trimmedRaw.isEmpty,
+          let url = URL(string: trimmedRaw),
+          var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let scheme = components.scheme?.lowercased(),
+          scheme == "https" || scheme == "http",
+          let host = components.host,
+          !host.isEmpty
+    else {
+        return nil
+    }
+
+    guard scheme == "https",
+          host.lowercased() == "accounts.google.com",
+          let trimmedEmail = accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !trimmedEmail.isEmpty
+    else {
+        return url
+    }
+
+    guard let encodedEmail = trimmedEmail.addingPercentEncoding(
+        withAllowedCharacters: verificationQueryValueAllowedCharacters
+    ) else {
+        return url
+    }
+
+    var encodedQueryItems = components.percentEncodedQueryItems ?? []
+    var foundAuthUser = false
+    var didModify = false
+
+    for index in encodedQueryItems.indices {
+        let decodedName = encodedQueryItems[index].name.removingPercentEncoding ?? encodedQueryItems[index].name
+        guard decodedName.caseInsensitiveCompare("authuser") == .orderedSame else {
+            continue
+        }
+        foundAuthUser = true
+        let decodedValue = encodedQueryItems[index].value?.removingPercentEncoding ?? encodedQueryItems[index].value
+        let trimmedValue = decodedValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedValue.isEmpty {
+            encodedQueryItems[index] = URLQueryItem(name: "authuser", value: encodedEmail)
+            didModify = true
+        }
+    }
+
+    if !foundAuthUser {
+        encodedQueryItems.append(URLQueryItem(name: "authuser", value: encodedEmail))
+        didModify = true
+    }
+
+    guard didModify else {
+        return url
+    }
+
+    components.percentEncodedQueryItems = encodedQueryItems
+    return components.url ?? url
 }
 
 public enum AccountImportSource: String, CaseIterable, Codable, Equatable, Hashable, Sendable {

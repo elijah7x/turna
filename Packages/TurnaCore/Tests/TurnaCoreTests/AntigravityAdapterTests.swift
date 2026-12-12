@@ -7252,3 +7252,497 @@ struct AntigravityCloudCodeForbiddenAndCaptivePortalTests {
         #expect(storedAfterRefresh.expiresAt == Self.now.addingTimeInterval(-60))
     }
 }
+
+@Suite("AntigravityAdapter loadCodeAssist tier self-heal and stale-project fallback")
+struct AntigravityLoadCodeAssistSelfHealTests {
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private static let syntheticValidationURL =
+        "https://accounts.google.com/v3/signin/continue?flowName=GlifWebSignIn&authuser"
+
+    private func makeAdapter(
+        root: URL,
+        keychain: InMemoryKeychainStore,
+        transport: MockHTTPTransport
+    ) -> AntigravityAdapter {
+        AntigravityAdapter(
+            environment: .sandbox(rootDirectory: root),
+            keychainStore: keychain,
+            httpTransport: transport,
+            oauthClientProvider: makeSyntheticClientProvider(),
+            logger: TurnaLogger(logFileURL: nil),
+            clock: { Self.now }
+        )
+    }
+
+    private func makeDowngradedUltraAccount(
+        id: String,
+        email: String = "dev@example.com",
+        projectID: String? = "test-project-id"
+    ) -> AccountProfile {
+        AccountProfile(
+            id: AccountID(id),
+            provider: .antigravity,
+            label: email,
+            email: email,
+            plan: "ULTRA",
+            subscriptionTier: .ultra,
+            rawTier: "g1-ultra-tier",
+            oauthClientKey: .enterprise,
+            importSource: .liveDetected,
+            tokenExpiresAt: Self.now.addingTimeInterval(3600),
+            cloudCompanionProjectID: projectID,
+            profileFetchedAt: Self.now.addingTimeInterval(-300)
+        )
+    }
+
+    private func seedCredentials(
+        in keychain: InMemoryKeychainStore,
+        for account: AccountProfile,
+        accessToken: String
+    ) async throws {
+        try await keychain.writeCredentials(
+            .antigravity(AntigravityOAuthCredentials(
+                accessToken: accessToken,
+                refreshToken: "SYNTHETIC_REFRESH_TOKEN",
+                expiresAt: Self.now.addingTimeInterval(3600),
+                oauthClientKey: "antigravity_enterprise"
+            )),
+            slotID: account.credentialSlotID
+        )
+    }
+
+    @Test("Downgraded Ultra -> Free account with usable currentTier/allowedTiers and ineligibleTiers validationUrl succeeds and heals tier to .free")
+    func downgradedUltraToFreeWithIneligibleTiersSucceedsAndHealsTier() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let keychain = InMemoryKeychainStore()
+
+        // Case A: currentTier is free-tier alongside ineligibleTiers referencing g1-ultra-tier + validationUrl.
+        let currentTierAccount = makeDowngradedUltraAccount(id: "agy-ultra-to-free-current")
+        try await seedCredentials(in: keychain, for: currentTierAccount, accessToken: "SYNTHETIC_DOWNGRADED_A")
+
+        let currentTierLoadBody = try jsonData([
+            "cloudaicompanionProject": "test-project-id",
+            "currentTier": ["id": "free-tier", "name": "Free"],
+            "allowedTiers": [
+                ["id": "free-tier", "name": "Free", "isDefault": true],
+            ],
+            "ineligibleTiers": [
+                [
+                    "tier": "g1-ultra-tier",
+                    "reasonCode": "VALIDATION_REQUIRED",
+                    "reasonMessage": "Please verify your account to access Ultra tier.",
+                    "validationUrl": Self.syntheticValidationURL,
+                ],
+            ],
+        ])
+        let transportA = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: currentTierLoadBody)
+            }
+            if request.url.path.contains("retrieveUserQuotaSummary") {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(
+                statusCode: 200,
+                body: Data(#"{"models":{"gemini-pro":{"displayName":"Gemini Pro","quotaInfo":{"remainingFraction":0.80}}}}"#.utf8)
+            )
+        }
+        let adapterA = makeAdapter(root: root.appendingPathComponent("a", isDirectory: true), keychain: keychain, transport: transportA)
+        let snapshotA = try await adapterA.fetchQuota(for: currentTierAccount)
+        #expect(snapshotA.tier == .free)
+        #expect(snapshotA.rawTier == "free-tier")
+        #expect(abs(snapshotA.primaryWindow.remainingFraction - 0.80) < 1e-6)
+
+        let metadataA = await adapterA.cachedCodeAssistMetadata(for: currentTierAccount.id)
+        #expect(metadataA == AntigravityCodeAssistMetadata(
+            projectID: "test-project-id",
+            clearedStaleProjectID: false,
+            tier: .free,
+            rawTier: "free-tier",
+            fetchedAt: Self.now
+        ))
+
+        // Case B: currentTier omitted, only allowedTiers contains default free-tier alongside ineligibleTiers validationUrl.
+        let allowedTierAccount = makeDowngradedUltraAccount(
+            id: "agy-ultra-to-free-allowed",
+            email: "dev-allowed@example.com",
+            projectID: nil
+        )
+        try await seedCredentials(in: keychain, for: allowedTierAccount, accessToken: "SYNTHETIC_DOWNGRADED_B")
+
+        let allowedTierLoadBody = try jsonData([
+            "allowedTiers": [
+                ["id": "free-tier", "name": "Free", "isDefault": true],
+            ],
+            "ineligibleTiers": [
+                [
+                    "tier": "g1-ultra-tier",
+                    "reasonCode": "VALIDATION_REQUIRED",
+                    "validationUrl": Self.syntheticValidationURL,
+                ],
+            ],
+        ])
+        let transportB = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: allowedTierLoadBody)
+            }
+            if request.url.path.contains("retrieveUserQuotaSummary") {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(
+                statusCode: 200,
+                body: Data(#"{"models":{"gemini-flash":{"displayName":"Gemini Flash","quotaInfo":{"remainingFraction":0.90}}}}"#.utf8)
+            )
+        }
+        let adapterB = makeAdapter(root: root.appendingPathComponent("b", isDirectory: true), keychain: keychain, transport: transportB)
+        let snapshotB = try await adapterB.fetchQuota(for: allowedTierAccount)
+        #expect(snapshotB.tier == .free)
+        #expect(snapshotB.rawTier == "free-tier")
+
+        let metadataB = await adapterB.cachedCodeAssistMetadata(for: allowedTierAccount.id)
+        #expect(metadataB?.tier == .free)
+        #expect(metadataB?.rawTier == "free-tier")
+        #expect(metadataB?.projectID == nil)
+        #expect(metadataB?.clearedStaleProjectID == false)
+    }
+
+    @Test("Downgraded Ultra -> Free account hitting Stage 2/3 HTTP 403 VALIDATION_REQUIRED still preserves free tier metadata and canonical plan mapping")
+    func stage23ValidationRequiredPreservesUpdatedFreeTierMetadata() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let keychain = InMemoryKeychainStore()
+        let account = makeDowngradedUltraAccount(id: "agy-stage23-val")
+        try await seedCredentials(in: keychain, for: account, accessToken: "SYNTHETIC_DOWNGRADED_403")
+
+        let loadBody = try jsonData([
+            "cloudaicompanionProject": "test-project-id",
+            "currentTier": ["id": "free-tier", "name": "Free"],
+            "ineligibleTiers": [
+                [
+                    "tier": "g1-ultra-tier",
+                    "reasonCode": "VALIDATION_REQUIRED",
+                    "validationUrl": Self.syntheticValidationURL,
+                ],
+            ],
+        ])
+        let validation403Body = try jsonData([
+            "error": [
+                "code": 403,
+                "status": "PERMISSION_DENIED",
+                "message": "VALIDATION_REQUIRED: Verify your account to continue.",
+                "details": [
+                    [
+                        "reason": "VALIDATION_REQUIRED",
+                        "metadata": [
+                            "validationUrl": Self.syntheticValidationURL,
+                        ],
+                    ],
+                ],
+            ],
+        ])
+
+        let transport = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: loadBody)
+            }
+            return HTTPResponse(statusCode: 403, body: validation403Body)
+        }
+        let adapter = makeAdapter(root: root, keychain: keychain, transport: transport)
+
+        do {
+            _ = try await adapter.fetchQuota(for: account)
+            Issue.record("Expected quarantinable(.validationBlocked) from Stage 2/3 HTTP 403 VALIDATION_REQUIRED")
+        } catch let error as ProviderAdapterError {
+            guard case let .quarantinable(reason, message) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(reason == .validationBlocked)
+            #expect(message.contains(Self.syntheticValidationURL))
+        }
+
+        let metadata = await adapter.cachedCodeAssistMetadata(for: account.id)
+        #expect(metadata == AntigravityCodeAssistMetadata(
+            projectID: "test-project-id",
+            clearedStaleProjectID: false,
+            tier: .free,
+            rawTier: "free-tier",
+            fetchedAt: Self.now
+        ))
+
+        #expect(AntigravityAdapter.canonicalPlanString(for: .unknown) == nil)
+        #expect(AntigravityAdapter.canonicalPlanString(for: .free) == "FREE")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .pro) == "PRO")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .ultra) == "ULTRA")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .enterprise) == "ENTERPRISE")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .team) == "TEAM")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .plus) == "PLUS")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .go) == "GO")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .max5x) == "MAX_5X")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .max20x) == "MAX_20X")
+    }
+
+    @Test("Stale persisted cloudCompanionProjectID falls back once to empty {} payload on Stage 2/3 HTTP 400 or generic HTTP 403 and marks clearedStaleProjectID")
+    func stalePersistedProjectFallsBackToEmptyObjectOn400AndGeneric403() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let keychain = InMemoryKeychainStore()
+        let loadBodyWithoutProject = try jsonData([
+            "currentTier": ["id": "free-tier", "name": "Free"],
+        ])
+        let modelsSuccessBody = Data(
+            #"{"models":{"gemini-pro":{"displayName":"Gemini Pro","quotaInfo":{"remainingFraction":0.72}}}}"#.utf8
+        )
+
+        // Subcase 1: Stage 2/3 returns HTTP 400 for "stale-project", succeeds on retry with {}.
+        let account400 = makeDowngradedUltraAccount(
+            id: "agy-stale-400",
+            email: "stale400@example.com",
+            projectID: "stale-project"
+        )
+        try await seedCredentials(in: keychain, for: account400, accessToken: "SYNTHETIC_STALE_400")
+
+        let transport400 = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: loadBodyWithoutProject)
+            }
+            let bodyText = String(decoding: request.body ?? Data(), as: UTF8.self)
+            if bodyText.contains("stale-project") {
+                return HTTPResponse(
+                    statusCode: 400,
+                    body: Data(#"{"error":{"status":"INVALID_ARGUMENT","message":"Invalid project"}}"#.utf8)
+                )
+            }
+            #expect(bodyText == "{}")
+            if request.url.path.contains("retrieveUserQuotaSummary") {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(statusCode: 200, body: modelsSuccessBody)
+        }
+        let adapter400 = makeAdapter(root: root.appendingPathComponent("s400", isDirectory: true), keychain: keychain, transport: transport400)
+        let snap400 = try await adapter400.fetchQuota(for: account400)
+        #expect(snap400.tier == .free)
+        #expect(snap400.rawTier == "free-tier")
+        #expect(abs(snap400.primaryWindow.remainingFraction - 0.72) < 1e-6)
+
+        let meta400 = await adapter400.cachedCodeAssistMetadata(for: account400.id)
+        #expect(meta400 == AntigravityCodeAssistMetadata(
+            projectID: nil,
+            clearedStaleProjectID: true,
+            tier: .free,
+            rawTier: "free-tier",
+            fetchedAt: Self.now
+        ))
+        let reqs400 = await transport400.requests()
+        let emptyModelsReqs400 = reqs400.filter {
+            $0.url.path.contains("fetchAvailableModels") && String(decoding: $0.body ?? Data(), as: UTF8.self) == "{}"
+        }
+        #expect(emptyModelsReqs400.count == 1)
+
+        // Subcase 2: Stage 2/3 returns generic HTTP 403 for "stale-project", falls back once to {} and succeeds.
+        let account403 = makeDowngradedUltraAccount(
+            id: "agy-stale-403",
+            email: "stale403@example.com",
+            projectID: "stale-project"
+        )
+        try await seedCredentials(in: keychain, for: account403, accessToken: "SYNTHETIC_STALE_403")
+
+        let transport403 = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: loadBodyWithoutProject)
+            }
+            let bodyText = String(decoding: request.body ?? Data(), as: UTF8.self)
+            if bodyText.contains("stale-project") {
+                return HTTPResponse(
+                    statusCode: 403,
+                    body: Data(#"{"error":{"code":403,"status":"PERMISSION_DENIED","message":"Caller does not have permission on project"}}"#.utf8)
+                )
+            }
+            #expect(bodyText == "{}")
+            if request.url.path.contains("retrieveUserQuotaSummary") {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(statusCode: 200, body: modelsSuccessBody)
+        }
+        let adapter403 = makeAdapter(root: root.appendingPathComponent("s403", isDirectory: true), keychain: keychain, transport: transport403)
+        let snap403 = try await adapter403.fetchQuota(for: account403)
+        #expect(snap403.tier == .free)
+        #expect(snap403.rawTier == "free-tier")
+        #expect(abs(snap403.primaryWindow.remainingFraction - 0.72) < 1e-6)
+
+        let meta403 = await adapter403.cachedCodeAssistMetadata(for: account403.id)
+        #expect(meta403 == AntigravityCodeAssistMetadata(
+            projectID: nil,
+            clearedStaleProjectID: true,
+            tier: .free,
+            rawTier: "free-tier",
+            fetchedAt: Self.now
+        ))
+        let reqs403 = await transport403.requests()
+        let emptyModelsReqs403 = reqs403.filter {
+            $0.url.path.contains("fetchAvailableModels") && String(decoding: $0.body ?? Data(), as: UTF8.self) == "{}"
+        }
+        let emptySummaryReqs403 = reqs403.filter {
+            $0.url.path.contains("retrieveUserQuotaSummary") && String(decoding: $0.body ?? Data(), as: UTF8.self) == "{}"
+        }
+        #expect(emptyModelsReqs403.count == 1)
+        #expect(emptySummaryReqs403.count == 1)
+    }
+
+    @Test("Review regressions: stale-project 403 VALIDATION_REQUIRED empty-project retry, summary-only stale retry, empty-models retry rejection, hasIdentifiableTier, and blocked cache network-fallback exclusion")
+    func reviewRegressionsForEmptyProjectRetryTierEvidenceAndBlockedCacheFallback() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let keychain = InMemoryKeychainStore()
+        let loadFreeNoProject = try jsonData([
+            "currentTier": ["id": "free-tier", "name": "Free"],
+        ])
+        let modelsSuccessBody = Data(
+            #"{"models":{"gemini-pro":{"displayName":"Gemini Pro","quotaInfo":{"remainingFraction":0.64}}}}"#.utf8
+        )
+        let validation403Body = try jsonData([
+            "error": [
+                "code": 403,
+                "status": "PERMISSION_DENIED",
+                "message": "VALIDATION_REQUIRED: Project requires verification.",
+                "details": [
+                    [
+                        "reason": "VALIDATION_REQUIRED",
+                        "metadata": ["validationUrl": Self.syntheticValidationURL],
+                    ],
+                ],
+            ],
+        ])
+
+        // 1. Finding 1: 403 VALIDATION_REQUIRED caused solely by stale project recovers via {} when {} has real quota data.
+        let f1Account = makeDowngradedUltraAccount(id: "agy-f1-stale-val", projectID: "stale-val-project")
+        try await seedCredentials(in: keychain, for: f1Account, accessToken: "SYNTHETIC_F1")
+        let f1Transport = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: loadFreeNoProject)
+            }
+            let bodyText = String(decoding: request.body ?? Data(), as: UTF8.self)
+            if bodyText.contains("stale-val-project") {
+                return HTTPResponse(statusCode: 403, body: validation403Body)
+            }
+            if request.url.path.contains("retrieveUserQuotaSummary") {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(statusCode: 200, body: modelsSuccessBody)
+        }
+        let f1Adapter = makeAdapter(root: root.appendingPathComponent("f1", isDirectory: true), keychain: keychain, transport: f1Transport)
+        let f1Snap = try await f1Adapter.fetchQuota(for: f1Account)
+        #expect(abs(f1Snap.primaryWindow.remainingFraction - 0.64) < 1e-6)
+        let f1Meta = await f1Adapter.cachedCodeAssistMetadata(for: f1Account.id)
+        #expect(f1Meta?.projectID == nil && f1Meta?.clearedStaleProjectID == true)
+
+        // 2. Finding 2: Summary 400 on project while models 200 still retries {} so authoritative summary data is recovered.
+        let f2Account = makeDowngradedUltraAccount(id: "agy-f2-summary-stale", projectID: "summary-stale-project")
+        try await seedCredentials(in: keychain, for: f2Account, accessToken: "SYNTHETIC_F2")
+        let loadWithProject = try jsonData([
+            "cloudaicompanionProject": "summary-stale-project",
+            "currentTier": ["id": "free-tier", "name": "Free"],
+        ])
+        let authoritativeSummaryBody = Data(
+            #"{"summary":{"remainingFraction":0.42},"bankedResets":2}"#.utf8
+        )
+        let f2Transport = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: loadWithProject)
+            }
+            let bodyText = String(decoding: request.body ?? Data(), as: UTF8.self)
+            if request.url.path.contains("retrieveUserQuotaSummary") {
+                if bodyText.contains("summary-stale-project") {
+                    return HTTPResponse(statusCode: 404, body: Data(#"{"error":{"status":"NOT_FOUND"}}"#.utf8))
+                }
+                return HTTPResponse(statusCode: 200, body: authoritativeSummaryBody)
+            }
+            return HTTPResponse(statusCode: 200, body: modelsSuccessBody)
+        }
+        let f2Adapter = makeAdapter(root: root.appendingPathComponent("f2", isDirectory: true), keychain: keychain, transport: f2Transport)
+        let f2Snap = try await f2Adapter.fetchQuota(for: f2Account)
+        #expect(f2Snap.source == .cloudcodeSummary)
+        #expect(f2Snap.resetCredits?.availableCount == 2)
+
+        // 3. Finding 3: Empty 200 models + empty 200 summary on {} retry is rejected and retains original project error.
+        let f3Account = makeDowngradedUltraAccount(id: "agy-f3-empty-retry", projectID: "stale-empty-project")
+        try await seedCredentials(in: keychain, for: f3Account, accessToken: "SYNTHETIC_F3")
+        let f3Transport = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: loadFreeNoProject)
+            }
+            let bodyText = String(decoding: request.body ?? Data(), as: UTF8.self)
+            if bodyText.contains("stale-empty-project") {
+                return HTTPResponse(statusCode: 403, body: validation403Body)
+            }
+            return HTTPResponse(statusCode: 200, body: Data(#"{"models":{}}"#.utf8))
+        }
+        let f3Adapter = makeAdapter(root: root.appendingPathComponent("f3", isDirectory: true), keychain: keychain, transport: f3Transport)
+        do {
+            _ = try await f3Adapter.fetchQuota(for: f3Account)
+            Issue.record("Expected empty {} retry without quota data to retain validationBlocked error")
+        } catch let error as ProviderAdapterError {
+            guard case let .quarantinable(reason, _) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(reason == .validationBlocked)
+        }
+        let f3Meta = await f3Adapter.cachedCodeAssistMetadata(for: f3Account.id)
+        #expect(f3Meta?.clearedStaleProjectID == false)
+        #expect(f3Meta?.projectID == "stale-empty-project")
+
+        // 4 & 5. Finding 4 & 5: Tierless validation-blocked loadCodeAssist sets hasIdentifiableTier == false AND cannot be bypassed via cache fallback on next transient network error.
+        let f45Account = makeDowngradedUltraAccount(id: "agy-f45-blocked", projectID: "blocked-project")
+        try await seedCredentials(in: keychain, for: f45Account, accessToken: "SYNTHETIC_F45")
+        let tierlessBlockedBody = try jsonData([
+            "validationBlocked": true,
+            "validationUrl": Self.syntheticValidationURL,
+        ])
+        final class LoadModeBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var failNetwork = false
+            func setFailNetwork(_ value: Bool) { lock.withLock { failNetwork = value } }
+            func shouldFailNetwork() -> Bool { lock.withLock { failNetwork } }
+        }
+        let modeBox = LoadModeBox()
+        let f45Transport = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                if modeBox.shouldFailNetwork() {
+                    throw URLError(.cannotConnectToHost)
+                }
+                return HTTPResponse(statusCode: 200, body: tierlessBlockedBody)
+            }
+            return HTTPResponse(statusCode: 200, body: modelsSuccessBody)
+        }
+        let f45Adapter = makeAdapter(root: root.appendingPathComponent("f45", isDirectory: true), keychain: keychain, transport: f45Transport)
+        do {
+            _ = try await f45Adapter.fetchQuota(for: f45Account)
+            Issue.record("Expected tierless validationBlocked loadCodeAssist to throw")
+        } catch let error as ProviderAdapterError {
+            guard case let .quarantinable(reason, _) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(reason == .validationBlocked)
+        }
+        let f45Meta = await f45Adapter.cachedCodeAssistMetadata(for: f45Account.id)
+        #expect(f45Meta?.hasIdentifiableTier == false)
+
+        modeBox.setFailNetwork(true)
+        do {
+            _ = try await f45Adapter.fetchQuota(for: f45Account)
+            Issue.record("Expected transient network failure after blocked loadCodeAssist NOT to fall back to cached entry and succeed")
+        } catch let error as ProviderAdapterError {
+            guard case .transientNetwork = error else {
+                Issue.record("Expected .transientNetwork when blocked cache entry is excluded from fallback, got \(error)")
+                return
+            }
+        }
+    }
+}

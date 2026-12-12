@@ -803,11 +803,10 @@ User-Agent: vscode/<VSCODE_VERSION> (Antigravity/<ANTIGRAVITY_VERSION>)
        }
      }
      ```
-   - 响应提取：
-     - `cloudaicompanionProject`（可能为字符串 `<GCP_PROJECT_ID>` 或对象 `{ "id": "<GCP_PROJECT_ID>" }`，两种形态均须兼容）；
-     - `currentTier` / `paidTier`（`id`、`name`）→ 归一化为 `QuotaSnapshot.tier`（如 `free` / `pro` / `ultra` / `enterprise`）；
-     - `ineligibleTiers` / `validationUrl` / 验证拦截信号 → 若命中 `validation_blocked`，标记账号健康状态为 `quarantined`（`reasonCode = "validation_blocked"`）并在 UI 透出诊断提示。
-   - 缓存：`cloudaicompanionProject` 可随账号缓存 `6h`（失效或 `404/400` 时强制重查）。
+   - 响应提取与验证判定：
+     - **先解析并缓存，再做验证检查**：HTTP 200 返回有效 JSON 后，先解析 `cloudaicompanionProject`（兼容字符串 `<GCP_PROJECT_ID>` 或对象 `{ "id": "<GCP_PROJECT_ID>" }`）与 `currentTier` / `paidTier`（`id`、`name`，归一化为 `QuotaSnapshot.tier`，如 `free` / `pro` / `ultra` / `enterprise`）并写入内存缓存，确保即便后续 Stage 1 或 Stage 2/3 命中 `validation_blocked`，仍保留权威最新档位用于自愈回写；
+     - **HTTP 200 验证拦截边界**：`location_unsupported` 与账号封禁信号（`account_suspended`）无条件生效；顶层显式 `validationBlocked` / `validation_blocked == true` 或顶层直接 `validationUrl` / `appealUrl` 仍立即触发 `validation_blocked` 隔离；但若响应中存在可用 `paidTier`、`currentTier`、`cloudaicompanionProject` 或 `allowedTiers` 中的默认 / `free-tier` 项，则不因 `ineligibleTiers` 或嵌套 `validationUrl` 在 Stage 1 提前阻断，而是继续进入 Stage 2/3——若 Stage 2/3 实返 HTTP 403 `VALIDATION_REQUIRED`，再由 403 分类器触发 `quarantined`（`reasonCode = "validation_blocked"`）并在 UI 透出诊断提示，同时保留第一段解析出的最新档位；仅当响应完全无可用层级/项目时，才由 `ineligibleTiers` / 嵌套 `validationUrl` 在 Stage 1 直接触发 `validation_blocked`。
+   - 缓存与陈旧项目回退：`cloudaicompanionProject` 与档位信息随账号缓存（网络异常时作为回退，失效或 Stage 2/3 遇到 `400/404` 时强制不带持久化回退重查 `loadCodeAssist`；若带陈旧 `projectID` 在 Stage 2/3 仍命中 `400/404` 或无权威摘要的通用 `403`，则以空对象 `{}` 回退重试一次，成功后清除陈旧 `projectID`）。
 
 2. **第二段：`POST /v1internal:retrieveUserQuotaSummary`**
    - 请求体（占位符示例）：

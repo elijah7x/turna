@@ -1807,6 +1807,7 @@ public final class TurnaRuntime {
 
         accountBackoffs.removeValue(forKey: accountToSave.id)
         await autoSwitchEngine.clearNoReturnBar(for: accountToSave.id)
+        await purgeCachedAdapterState(for: provider, accountID: accountToSave.id)
 
         updateSnapshot { next in
             next.accounts = savedAccountsDoc.accounts
@@ -2037,6 +2038,7 @@ public final class TurnaRuntime {
 
         accountBackoffs.removeValue(forKey: savedProfile.id)
         clearDeletedAccountMark(for: savedProfile.id)
+        await purgeCachedAdapterState(for: provider, accountID: savedProfile.id)
         updateSnapshot { next in
             next.accounts = updatedDoc.accounts
             next.providerErrors.removeValue(forKey: provider)
@@ -2190,6 +2192,9 @@ public final class TurnaRuntime {
         for account in savedAccountsDoc.accounts where touchedProviders.contains(account.provider) {
             accountBackoffs.removeValue(forKey: account.id)
             clearDeletedAccountMark(for: account.id)
+            if account.provider == .antigravity {
+                await antigravityAdapter.purgeCachedState(for: account.id)
+            }
         }
 
         switchCoordinator.synchronizeCommittedActiveAccountIDs(savedStateDoc.activeAccountIDs)
@@ -3126,6 +3131,7 @@ public final class TurnaRuntime {
         var succeededAccountIDs: Set<AccountID> = []
         var failedAccountErrors: [AccountID: String] = [:]
         var purgedSnapshotAccountIDs: Set<AccountID> = []
+        var clearedProjectIDAccountIDs: Set<AccountID> = []
         var newlyConsumedResetKeys: [String] = []
         var activeTransientError: ProviderAdapterError?
         var activeSucceeded = false
@@ -3194,10 +3200,17 @@ public final class TurnaRuntime {
                 succeededAccountIDs.insert(currentAccount.id)
 
                 var updatedProfile = currentAccount
-                if let rawTier = quota.rawTier, !rawTier.isEmpty {
+                let antigravityMetadata: AntigravityCodeAssistMetadata? = provider == .antigravity
+                    ? await antigravityAdapter.cachedCodeAssistMetadata(for: currentAccount.id)
+                    : nil
+                let shouldPersistAntigravityTier = provider != .antigravity
+                    || antigravityMetadata?.hasIdentifiableTier != false
+                    || updatedProfile.subscriptionTier == .unknown
+
+                if shouldPersistAntigravityTier, let rawTier = quota.rawTier, !rawTier.isEmpty {
                     updatedProfile.rawTier = rawTier
                 }
-                if quota.tier != .unknown {
+                if quota.tier != .unknown && shouldPersistAntigravityTier {
                     if provider == .claude,
                        quota.tier == .free,
                        let inferredPaidTier = Self.inferredPaidClaudeTierFromPlan(
@@ -3212,12 +3225,24 @@ public final class TurnaRuntime {
                         updatedProfile.subscriptionTier = quota.tier
                     }
                 }
-                if provider == .antigravity,
-                   let cachedProjectID = await antigravityAdapter.cachedCloudCompanionProjectID(for: currentAccount.id)
-                {
-                    let trimmedProjectID = cachedProjectID.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmedProjectID.isEmpty && trimmedProjectID != updatedProfile.cloudCompanionProjectID {
-                        updatedProfile.cloudCompanionProjectID = trimmedProjectID
+                if provider == .antigravity {
+                    if quota.tier != .unknown,
+                       shouldPersistAntigravityTier,
+                       let canonicalPlan = AntigravityAdapter.canonicalPlanString(for: quota.tier),
+                       !canonicalPlan.isEmpty
+                    {
+                        updatedProfile.plan = canonicalPlan
+                    }
+                    if let metadata = antigravityMetadata {
+                        if metadata.clearedStaleProjectID && metadata.projectID == nil {
+                            updatedProfile.cloudCompanionProjectID = nil
+                            clearedProjectIDAccountIDs.insert(currentAccount.id)
+                        } else if let trimmedProjectID = metadata.projectID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !trimmedProjectID.isEmpty
+                        {
+                            updatedProfile.cloudCompanionProjectID = trimmedProjectID
+                            clearedProjectIDAccountIDs.remove(currentAccount.id)
+                        }
                     }
                 }
                 updatedProfile.lastRefreshedAt = quota.fetchedAt
@@ -3225,6 +3250,7 @@ public final class TurnaRuntime {
                 if updatedProfile.isEnabled && (
                     updatedProfile.health == .degraded
                         || updatedProfile.health == .rateLimited
+                        || updatedProfile.quarantine?.reasonCode == .validationBlocked
                         || (updatedProfile.health == .quarantined && !updatedProfile.isQuarantined(at: now))
                 ) {
                     updatedProfile.health = isActive ? .active : .ready
@@ -3243,7 +3269,33 @@ public final class TurnaRuntime {
             } catch {
                 let adapterError = (error as? ProviderAdapterError)
                     ?? .transientNetwork(message: error.localizedDescription)
-                let updatedProfile = autoSwitchEngine.applyAdapterError(adapterError, to: currentAccount, now: now)
+                var updatedProfile = autoSwitchEngine.applyAdapterError(adapterError, to: currentAccount, now: now)
+                if provider == .antigravity,
+                   let metadata = await antigravityAdapter.cachedCodeAssistMetadata(for: currentAccount.id)
+                {
+                    if metadata.hasIdentifiableTier {
+                        if let rawTier = metadata.rawTier, !rawTier.isEmpty {
+                            updatedProfile.rawTier = rawTier
+                        }
+                        if metadata.tier != .unknown {
+                            updatedProfile.subscriptionTier = metadata.tier
+                            if let canonicalPlan = AntigravityAdapter.canonicalPlanString(for: metadata.tier),
+                               !canonicalPlan.isEmpty
+                            {
+                                updatedProfile.plan = canonicalPlan
+                            }
+                        }
+                    }
+                    if metadata.clearedStaleProjectID && metadata.projectID == nil {
+                        updatedProfile.cloudCompanionProjectID = nil
+                        clearedProjectIDAccountIDs.insert(currentAccount.id)
+                    } else if let trimmedProjectID = metadata.projectID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !trimmedProjectID.isEmpty
+                    {
+                        updatedProfile.cloudCompanionProjectID = trimmedProjectID
+                        clearedProjectIDAccountIDs.remove(currentAccount.id)
+                    }
+                }
                 mutatedAccountsByID[updatedProfile.id] = updatedProfile
 
                 if Self.isCredentialIdentityMismatch(adapterError) {
@@ -3276,12 +3328,14 @@ public final class TurnaRuntime {
         }
 
         // Apply field-level updates to workingAccounts.
+        let clearedProjectIDs = clearedProjectIDAccountIDs
         for idx in workingAccounts.indices {
             if let mutated = mutatedAccountsByID[workingAccounts[idx].id] {
                 Self.applyBackgroundAccountPatch(
                     from: mutated,
                     to: &workingAccounts[idx],
-                    isActive: workingAccounts[idx].id == currentActiveID
+                    isActive: workingAccounts[idx].id == currentActiveID,
+                    clearCloudCompanionProjectID: clearedProjectIDs.contains(mutated.id)
                 )
             }
         }
@@ -3302,7 +3356,8 @@ public final class TurnaRuntime {
                     Self.applyBackgroundAccountPatch(
                         from: polled,
                         to: &next.accounts[idx],
-                        isActive: next.accounts[idx].id == latestCommittedActiveID
+                        isActive: next.accounts[idx].id == latestCommittedActiveID,
+                        clearCloudCompanionProjectID: clearedProjectIDs.contains(polled.id)
                     )
                 }
             }
@@ -3341,7 +3396,8 @@ public final class TurnaRuntime {
                                     Self.applyBackgroundAccountPatch(
                                         from: polled,
                                         to: &doc.accounts[idx],
-                                        isActive: doc.accounts[idx].id == persistedActiveID
+                                        isActive: doc.accounts[idx].id == persistedActiveID,
+                                        clearCloudCompanionProjectID: clearedProjectIDs.contains(polled.id)
                                     )
                                 }
                             }
@@ -3543,7 +3599,7 @@ public final class TurnaRuntime {
             break
 
         case let .silentlySyncedSameAccount(updatedAccount, updatedFingerprints):
-            applySilentlyReconciledLiveAccounts(
+            await applySilentlyReconciledLiveAccounts(
                 [updatedAccount],
                 updatedFingerprints: updatedFingerprints,
                 provider: provider,
@@ -3555,7 +3611,7 @@ public final class TurnaRuntime {
             if let harvestedActiveAccount {
                 patchedAccounts.append(harvestedActiveAccount)
             }
-            applySilentlyReconciledLiveAccounts(
+            await applySilentlyReconciledLiveAccounts(
                 patchedAccounts,
                 updatedFingerprints: updatedFingerprints,
                 provider: provider,
@@ -3645,6 +3701,9 @@ public final class TurnaRuntime {
                 }
                 doc.liveFileFingerprints[provider] = updatedFingerprints
             }
+            if provider == .antigravity, let newActiveAccountID {
+                await antigravityAdapter.purgeCachedState(for: newActiveAccountID)
+            }
         }
     }
 
@@ -3653,7 +3712,7 @@ public final class TurnaRuntime {
         updatedFingerprints: [String: FileFingerprint],
         provider: ProviderID,
         now: Date
-    ) {
+    ) async {
         liveFileFingerprints[provider] = updatedFingerprints
         let committedActive = snapshot.committedActiveAccountIDs[provider]
         updateSnapshot { next in
@@ -3683,6 +3742,11 @@ public final class TurnaRuntime {
         persistStateMutation(now: now) { doc in
             doc.liveFileFingerprints[provider] = updatedFingerprints
         }
+        if provider == .antigravity {
+            for updatedAccount in updatedAccounts {
+                await antigravityAdapter.purgeCachedState(for: updatedAccount.id)
+            }
+        }
     }
 
     private func selectAccountsToPoll(
@@ -3707,9 +3771,7 @@ public final class TurnaRuntime {
         var selected: [AccountProfile] = []
         if let activeID = activeAccountID,
            let active = accounts.first(where: { $0.id == activeID }),
-           active.isEnabled,
-           active.health != .disabled,
-           !active.isQuarantined(at: now)
+           active.canPollQuota(for: reason, at: now)
         {
             var shouldPollActive = bypassAccountBackoff || !isAccountInBackoff(active.id, at: now)
             if shouldPollActive,
@@ -3737,10 +3799,7 @@ public final class TurnaRuntime {
         }
 
         for candidate in accounts where candidate.id != activeAccountID {
-            guard candidate.isEnabled,
-                  candidate.health != .disabled,
-                  !candidate.isQuarantined(at: now)
-            else {
+            guard candidate.canPollQuota(for: reason, at: now) else {
                 continue
             }
 
@@ -4333,6 +4392,9 @@ public final class TurnaRuntime {
         }
         accountBackoffs.removeValue(forKey: resolvedAccount.id)
         clearDeletedAccountMark(for: resolvedAccount.id)
+        if resolvedAccount.provider == .antigravity {
+            await antigravityAdapter.purgeCachedState(for: resolvedAccount.id)
+        }
 
         if shouldSetActive {
             switchCoordinator.synchronizeCommittedActiveAccountIDs(savedStateDoc.activeAccountIDs)
@@ -4733,12 +4795,25 @@ public final class TurnaRuntime {
         return nil
     }
 
+    private func purgeCachedAdapterState(for provider: ProviderID, accountID: AccountID) async {
+        switch provider {
+        case .claude:
+            await claudeAdapter.purgeCachedState(for: accountID)
+            await claudeHaikuAdapter.purgeCachedState(for: accountID)
+        case .codex:
+            await codexAdapter.purgeCachedState(for: accountID)
+        case .antigravity:
+            await antigravityAdapter.purgeCachedState(for: accountID)
+        }
+    }
+
     /// Merges background poll/refresh metadata into an existing `AccountProfile` without clobbering
     /// concurrent user-controlled mutations (`label`, `priority`, `isEnabled`, `autoSwitchEligible`).
     private nonisolated static func applyBackgroundAccountPatch(
         from polled: AccountProfile,
         to target: inout AccountProfile,
-        isActive: Bool
+        isActive: Bool,
+        clearCloudCompanionProjectID: Bool = false
     ) {
         if let email = polled.email, !email.isEmpty { target.email = email }
         if let plan = polled.plan, !plan.isEmpty { target.plan = plan }
@@ -4786,6 +4861,8 @@ public final class TurnaRuntime {
         }
         if let cloudCompanionProjectID = polled.cloudCompanionProjectID, !cloudCompanionProjectID.isEmpty {
             target.cloudCompanionProjectID = cloudCompanionProjectID
+        } else if clearCloudCompanionProjectID && polled.provider == .antigravity && polled.cloudCompanionProjectID == nil {
+            target.cloudCompanionProjectID = nil
         }
         if let profileFetchedAt = polled.profileFetchedAt {
             target.profileFetchedAt = profileFetchedAt

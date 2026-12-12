@@ -535,4 +535,146 @@ struct RefreshSchedulerTests {
         #expect(clock.maxConcurrentTimers == 1)
         await scheduler.stop()
     }
+
+    @Test("canPollQuota allows manual refresh during validationBlocked cooldown while blocking automatic triggers")
+    func canPollQuotaAllowsManualRefreshForValidationBlockedOnly() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let cooldownEnd = now.addingTimeInterval(600)
+        let account = AccountProfile(
+            id: AccountID("synthetic-ag-validation-blocked"),
+            provider: .antigravity,
+            label: "Synthetic AG",
+            email: "synthetic-ag@example.com",
+            isEnabled: true,
+            quarantinedUntil: cooldownEnd,
+            health: .quarantined,
+            quarantine: QuarantineInfo(
+                reasonCode: .validationBlocked,
+                message: "Validation required.",
+                quarantinedAt: now
+            )
+        )
+
+        #expect(account.isQuarantined(at: now))
+        #expect(account.canPollQuota(for: .manualUserRefresh, at: now))
+
+        let automaticReasons: [RefreshTriggerReason] = [
+            .periodicTick,
+            .initialStartup,
+            .wakeFromSleep,
+            .networkRestored,
+            .postSwitchVerify,
+        ]
+        for reason in automaticReasons {
+            #expect(!account.canPollQuota(for: reason, at: now))
+        }
+    }
+
+    @Test("canPollQuota blocks disabled accounts even for manual refresh during validationBlocked")
+    func canPollQuotaBlocksDisabledAccountsEvenOnManualRefresh() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let quarantine = QuarantineInfo(
+            reasonCode: .validationBlocked,
+            message: "Validation required.",
+            quarantinedAt: now
+        )
+        let flagDisabled = AccountProfile(
+            id: AccountID("synthetic-ag-disabled-flag"),
+            provider: .antigravity,
+            label: "Disabled Flag",
+            email: "disabled-flag@example.com",
+            isEnabled: false,
+            quarantinedUntil: now.addingTimeInterval(600),
+            health: .quarantined,
+            quarantine: quarantine
+        )
+        let healthDisabled = AccountProfile(
+            id: AccountID("synthetic-ag-disabled-health"),
+            provider: .antigravity,
+            label: "Disabled Health",
+            email: "disabled-health@example.com",
+            isEnabled: true,
+            quarantinedUntil: now.addingTimeInterval(600),
+            health: .disabled,
+            quarantine: quarantine
+        )
+
+        for reason in RefreshTriggerReason.allCases {
+            #expect(!flagDisabled.canPollQuota(for: reason, at: now))
+            #expect(!healthDisabled.canPollQuota(for: reason, at: now))
+        }
+    }
+
+    @Test("canPollQuota blocks non-validationBlocked quarantines even for manual refresh")
+    func canPollQuotaBlocksOtherQuarantineReasonsOnManualRefresh() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let cooldownEnd = now.addingTimeInterval(600)
+        let hardReasons: [QuarantineReasonCode] = [
+            .invalidGrant,
+            .invalidToken,
+            .revoked,
+            .oauthClientMismatch,
+            .accountSuspended,
+        ]
+
+        for reasonCode in hardReasons {
+            let account = AccountProfile(
+                id: AccountID("synthetic-ag-\(reasonCode.rawValue)"),
+                provider: .antigravity,
+                label: "Synthetic \(reasonCode.rawValue)",
+                email: "hard-\(reasonCode.rawValue)@example.com",
+                isEnabled: true,
+                quarantinedUntil: cooldownEnd,
+                health: .quarantined,
+                quarantine: QuarantineInfo(
+                    reasonCode: reasonCode,
+                    message: "Quarantined.",
+                    quarantinedAt: now
+                )
+            )
+            #expect(!account.canPollQuota(for: .manualUserRefresh, at: now))
+            #expect(!account.canPollQuota(for: .periodicTick, at: now))
+        }
+
+        let nilQuarantineInfo = AccountProfile(
+            id: AccountID("synthetic-ag-nil-quarantine"),
+            provider: .antigravity,
+            label: "Synthetic Nil Quarantine",
+            email: "nil-quarantine@example.com",
+            isEnabled: true,
+            quarantinedUntil: cooldownEnd,
+            health: .quarantined,
+            quarantine: nil
+        )
+        #expect(!nilQuarantineInfo.canPollQuota(for: .manualUserRefresh, at: now))
+        #expect(!nilQuarantineInfo.canPollQuota(for: .periodicTick, at: now))
+    }
+
+    @Test("canPollQuota allows periodic and manual polling once validationBlocked cooldown expires")
+    func canPollQuotaAllowsPollingAfterCooldownExpires() {
+        let quarantinedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let cooldownEnd = quarantinedAt.addingTimeInterval(600)
+        let account = AccountProfile(
+            id: AccountID("synthetic-ag-expired-cooldown"),
+            provider: .antigravity,
+            label: "Synthetic Expired",
+            email: "expired@example.com",
+            isEnabled: true,
+            quarantinedUntil: cooldownEnd,
+            health: .quarantined,
+            quarantine: QuarantineInfo(
+                reasonCode: .validationBlocked,
+                message: "Validation required.",
+                quarantinedAt: quarantinedAt
+            )
+        )
+
+        #expect(account.canPollQuota(for: .periodicTick, at: cooldownEnd))
+        #expect(account.canPollQuota(for: .manualUserRefresh, at: cooldownEnd))
+
+        let afterCooldown = cooldownEnd.addingTimeInterval(1)
+        for reason in RefreshTriggerReason.allCases {
+            #expect(account.canPollQuota(for: reason, at: afterCooldown))
+        }
+    }
 }

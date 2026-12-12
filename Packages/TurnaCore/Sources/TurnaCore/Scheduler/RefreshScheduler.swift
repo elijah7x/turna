@@ -162,6 +162,22 @@ public enum RefreshTriggerReason: String, Sendable, Equatable, Hashable, CaseIte
     case postSwitchVerify
 }
 
+public extension AccountProfile {
+    /// Returns whether this account may be polled for quota under `reason` at `now`.
+    /// Manual user refreshes bypass an active `.validationBlocked` cooldown so the user can
+    /// verify recovery immediately after completing browser verification, while automatic
+    /// triggers continue respecting `quarantinedUntil` and non-validation quarantines stay skipped.
+    func canPollQuota(for reason: RefreshTriggerReason, at now: Date) -> Bool {
+        guard isEnabled && health != .disabled else {
+            return false
+        }
+        if !isQuarantined(at: now) {
+            return true
+        }
+        return reason == .manualUserRefresh && quarantine?.reasonCode == .validationBlocked
+    }
+}
+
 public struct RefreshSchedulerConfiguration: Equatable, Sendable {
     public var enabledProviders: Set<ProviderID>
     public var defaultBaseIntervalSeconds: TimeInterval

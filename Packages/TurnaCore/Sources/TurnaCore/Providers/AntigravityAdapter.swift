@@ -1215,6 +1215,31 @@ public struct RunningAgyProcess: Equatable, Hashable, Sendable {
     }
 }
 
+public struct AntigravityCodeAssistMetadata: Sendable, Equatable {
+    public let projectID: String?
+    public let clearedStaleProjectID: Bool
+    public let tier: SubscriptionTier
+    public let rawTier: String?
+    public let hasIdentifiableTier: Bool
+    public let fetchedAt: Date
+
+    public init(
+        projectID: String?,
+        clearedStaleProjectID: Bool = false,
+        tier: SubscriptionTier,
+        rawTier: String?,
+        hasIdentifiableTier: Bool = true,
+        fetchedAt: Date
+    ) {
+        self.projectID = projectID
+        self.clearedStaleProjectID = clearedStaleProjectID
+        self.tier = tier
+        self.rawTier = rawTier
+        self.hasIdentifiableTier = hasIdentifiableTier
+        self.fetchedAt = fetchedAt
+    }
+}
+
 // MARK: - AntigravityAdapter
 
 public actor AntigravityAdapter: ManagedProviderAdapter {
@@ -1222,9 +1247,30 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
 
     private struct CachedCodeAssist: Sendable {
         let projectID: String?
+        let clearedStaleProjectID: Bool
         let tier: SubscriptionTier
         let rawTier: String?
+        let hasIdentifiableTier: Bool
+        let blockingError: ProviderAdapterError?
         let fetchedAt: Date
+
+        init(
+            projectID: String?,
+            clearedStaleProjectID: Bool = false,
+            tier: SubscriptionTier,
+            rawTier: String?,
+            hasIdentifiableTier: Bool = true,
+            blockingError: ProviderAdapterError? = nil,
+            fetchedAt: Date
+        ) {
+            self.projectID = projectID
+            self.clearedStaleProjectID = clearedStaleProjectID
+            self.tier = tier
+            self.rawTier = rawTier
+            self.hasIdentifiableTier = hasIdentifiableTier
+            self.blockingError = blockingError
+            self.fetchedAt = fetchedAt
+        }
     }
 
     private struct CloudCodeResponse: Sendable {
@@ -1434,6 +1480,45 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
 
     public func cachedCloudCompanionProjectID(for accountID: AccountID) -> String? {
         codeAssistCache[accountID]?.projectID
+    }
+
+    public func cachedCodeAssistMetadata(for accountID: AccountID) -> AntigravityCodeAssistMetadata? {
+        guard let cached = codeAssistCache[accountID] else {
+            return nil
+        }
+        return AntigravityCodeAssistMetadata(
+            projectID: cached.projectID,
+            clearedStaleProjectID: cached.clearedStaleProjectID,
+            tier: cached.tier,
+            rawTier: cached.rawTier,
+            hasIdentifiableTier: cached.hasIdentifiableTier,
+            fetchedAt: cached.fetchedAt
+        )
+    }
+
+    public static func canonicalPlanString(for tier: SubscriptionTier) -> String? {
+        switch tier {
+        case .unknown:
+            return nil
+        case .free:
+            return "FREE"
+        case .pro:
+            return "PRO"
+        case .ultra:
+            return "ULTRA"
+        case .enterprise:
+            return "ENTERPRISE"
+        case .team:
+            return "TEAM"
+        case .plus:
+            return "PLUS"
+        case .go:
+            return "GO"
+        case .max5x:
+            return "MAX_5X"
+        case .max20x:
+            return "MAX_20X"
+        }
     }
 
     // MARK: - Explicit OAuth PKCE Helper Entry Points
@@ -4027,6 +4112,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
 
         // Stage 2 & 3: Parallelize retrieveUserQuotaSummary and fetchAvailableModels once projectID is resolved.
         let initialProjectID = codeAssist.projectID
+        var effectiveProjectID = initialProjectID
         async let initialModelsTask = fetchAvailableModelsSafely(
             projectID: initialProjectID,
             accessToken: accessToken,
@@ -4041,12 +4127,53 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         let firstModelsOutcome = await initialModelsTask
         let firstSummaryOutcome = await initialSummaryTask
 
-        if case let .fatal(error) = firstModelsOutcome {
-            throw error
+        func isValidationBlockedFatal(_ error: any Error) -> Bool {
+            guard let adapterError = error as? ProviderAdapterError,
+                  case let .quarantinable(reason, _) = adapterError,
+                  reason == .validationBlocked
+            else {
+                return false
+            }
+            return true
         }
-        if case let .fatal(error) = firstSummaryOutcome {
-            throw error
+
+        func rethrowImmediateFatalIfNeeded(
+            models: ModelsFetchOutcome,
+            summary: SummaryFetchOutcome,
+            canFallbackToEmptyProject: Bool
+        ) throws {
+            if case let .fatal(error) = models {
+                if !(canFallbackToEmptyProject && isValidationBlockedFatal(error)) {
+                    throw error
+                }
+            }
+            if case let .fatal(error) = summary {
+                if !(canFallbackToEmptyProject && isValidationBlockedFatal(error)) {
+                    throw error
+                }
+            }
         }
+
+        func modelsHasAuthoritativeData(_ outcome: ModelsFetchOutcome) -> Bool {
+            guard case let .result(.loaded(loaded)) = outcome else {
+                return false
+            }
+            return !loaded.buckets.isEmpty
+        }
+
+        func summaryHasAuthoritativeData(_ outcome: SummaryFetchOutcome) -> Bool {
+            guard case let .result(.parsed(rawSummary?)) = outcome else {
+                return false
+            }
+            let preview = Self.finalizeQuotaSummary(rawSummary, dropThirdPartyBuckets: false)
+            return !preview.buckets.isEmpty || preview.primaryWindow != nil
+        }
+
+        try rethrowImmediateFatalIfNeeded(
+            models: firstModelsOutcome,
+            summary: firstSummaryOutcome,
+            canFallbackToEmptyProject: initialProjectID != nil
+        )
 
         let modelsNeedsStaleRefresh: Bool
         if case .result(.staleProject) = firstModelsOutcome {
@@ -4062,8 +4189,8 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             summaryNeedsStaleRefresh = false
         }
 
-        let finalModelsOutcome: ModelsFetchOutcome
-        let finalSummaryOutcome: SummaryFetchOutcome
+        var finalModelsOutcome: ModelsFetchOutcome
+        var finalSummaryOutcome: SummaryFetchOutcome
 
         if modelsNeedsStaleRefresh || summaryNeedsStaleRefresh {
             codeAssistCache.removeValue(forKey: account.id)
@@ -4071,9 +4198,11 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                 for: account,
                 accessToken: accessToken,
                 allowCachedFallbackOnNetworkError: false,
+                allowPersistedProjectFallback: false,
                 now: now
             )
             let refreshedProjectID = codeAssist.projectID
+            effectiveProjectID = refreshedProjectID
 
             if (modelsNeedsStaleRefresh && summaryNeedsStaleRefresh) || refreshedProjectID != initialProjectID {
                 async let retryModelsTask = fetchAvailableModelsSafely(
@@ -4108,7 +4237,132 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             finalSummaryOutcome = firstSummaryOutcome
         }
 
+        try rethrowImmediateFatalIfNeeded(
+            models: finalModelsOutcome,
+            summary: finalSummaryOutcome,
+            canFallbackToEmptyProject: effectiveProjectID != nil
+        )
+
+        var modelsBlockedByProject = false
+        var summaryStaleOnProject = false
+        var summaryValidationBlockedOnProject = false
+        if effectiveProjectID != nil {
+            switch finalModelsOutcome {
+            case .result(.staleProject):
+                modelsBlockedByProject = true
+            case .forbidden:
+                modelsBlockedByProject = !summaryHasAuthoritativeData(finalSummaryOutcome)
+            case let .fatal(error):
+                modelsBlockedByProject = isValidationBlockedFatal(error)
+            case .result(.loaded):
+                modelsBlockedByProject = false
+            }
+
+            switch finalSummaryOutcome {
+            case .result(.staleProject):
+                summaryStaleOnProject = true
+            case let .fatal(error):
+                summaryValidationBlockedOnProject = isValidationBlockedFatal(error)
+            case .result(.parsed), .result(.emptyOrUnavailable), .degraded:
+                break
+            }
+        }
+
+        if modelsBlockedByProject || summaryValidationBlockedOnProject || summaryStaleOnProject {
+            logger.info(
+                category: "antigravity.quota",
+                "Retrying Cloud Code quota stages without project ID for account \(account.id.rawValue)."
+            )
+            if !modelsBlockedByProject && !summaryValidationBlockedOnProject && summaryStaleOnProject {
+                // Models already succeeded for effectiveProjectID; retry summary without project so authoritative
+                // summary windows/credits are not lost when only retrieveUserQuotaSummary rejects the project.
+                async let emptyProjectModelsTask = fetchAvailableModelsSafely(
+                    projectID: nil,
+                    accessToken: accessToken,
+                    now: now
+                )
+                async let emptyProjectSummaryTask = fetchQuotaSummarySafely(
+                    projectID: nil,
+                    accessToken: accessToken,
+                    now: now
+                )
+                let retryModelsOutcome = await emptyProjectModelsTask
+                let retrySummaryOutcome = await emptyProjectSummaryTask
+
+                if case let .fatal(error) = retrySummaryOutcome, !isValidationBlockedFatal(error) {
+                    throw error
+                }
+                if case let .fatal(error) = retryModelsOutcome, !isValidationBlockedFatal(error) {
+                    throw error
+                }
+
+                let retryModelsAuthoritative = modelsHasAuthoritativeData(retryModelsOutcome)
+                let retrySummaryAuthoritative = summaryHasAuthoritativeData(retrySummaryOutcome)
+
+                if retrySummaryAuthoritative {
+                    finalSummaryOutcome = retrySummaryOutcome
+                    let priorModelsAuthoritative = modelsHasAuthoritativeData(finalModelsOutcome)
+                    if retryModelsAuthoritative || !priorModelsAuthoritative {
+                        if case .result(.loaded) = retryModelsOutcome {
+                            finalModelsOutcome = retryModelsOutcome
+                        }
+                        let clearedEntry = CachedCodeAssist(
+                            projectID: nil,
+                            clearedStaleProjectID: true,
+                            tier: codeAssist.tier,
+                            rawTier: codeAssist.rawTier,
+                            hasIdentifiableTier: codeAssist.hasIdentifiableTier,
+                            fetchedAt: codeAssist.fetchedAt
+                        )
+                        codeAssist = clearedEntry
+                        codeAssistCache[account.id] = clearedEntry
+                    }
+                }
+            } else {
+                async let emptyProjectModelsTask = fetchAvailableModelsSafely(
+                    projectID: nil,
+                    accessToken: accessToken,
+                    now: now
+                )
+                async let emptyProjectSummaryTask = fetchQuotaSummarySafely(
+                    projectID: nil,
+                    accessToken: accessToken,
+                    now: now
+                )
+                let retryModelsOutcome = await emptyProjectModelsTask
+                let retrySummaryOutcome = await emptyProjectSummaryTask
+
+                if case let .fatal(error) = retryModelsOutcome {
+                    throw error
+                }
+                if case let .fatal(error) = retrySummaryOutcome {
+                    throw error
+                }
+
+                let retryHasActualQuotaData = modelsHasAuthoritativeData(retryModelsOutcome)
+                    || summaryHasAuthoritativeData(retrySummaryOutcome)
+
+                if retryHasActualQuotaData {
+                    finalModelsOutcome = retryModelsOutcome
+                    finalSummaryOutcome = retrySummaryOutcome
+                    let clearedEntry = CachedCodeAssist(
+                        projectID: nil,
+                        clearedStaleProjectID: true,
+                        tier: codeAssist.tier,
+                        rawTier: codeAssist.rawTier,
+                        hasIdentifiableTier: codeAssist.hasIdentifiableTier,
+                        fetchedAt: codeAssist.fetchedAt
+                    )
+                    codeAssist = clearedEntry
+                    codeAssistCache[account.id] = clearedEntry
+                }
+            }
+        }
+
         if case let .fatal(error) = finalModelsOutcome {
+            throw error
+        }
+        if case let .fatal(error) = finalSummaryOutcome {
             throw error
         }
 
@@ -4292,6 +4546,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         for account: AccountProfile,
         accessToken: String,
         allowCachedFallbackOnNetworkError: Bool,
+        allowPersistedProjectFallback: Bool = true,
         now: Date
     ) async throws -> CachedCodeAssist {
         let payload: [String: Any] = [
@@ -4324,13 +4579,17 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                message != Self.captivePortalHTMLMessage
             {
                 if let cached = codeAssistCache[account.id] {
+                    if cached.blockingError != nil {
+                        throw error
+                    }
                     logger.warning(
                         category: "antigravity.quota",
                         "loadCodeAssist hit transient network error; falling back to cached project/tier for account \(account.id.rawValue)."
                     )
                     return cached
                 }
-                if let persistedProject = account.cloudCompanionProjectID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                if account.health != .quarantined,
+                   let persistedProject = account.cloudCompanionProjectID?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !persistedProject.isEmpty
                 {
                     logger.warning(
@@ -4342,6 +4601,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                         projectID: persistedProject,
                         tier: fallbackTier,
                         rawTier: account.rawTier,
+                        hasIdentifiableTier: account.subscriptionTier != .unknown,
                         fetchedAt: account.profileFetchedAt ?? now
                     )
                     codeAssistCache[account.id] = seeded
@@ -4363,17 +4623,48 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             )
         }
 
-        try Self.checkValidationOrSuspensionSignals(in: root, rawBody: response.body)
-
         let persistedProject = account.cloudCompanionProjectID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let projectID = Self.parseCloudCompanionProjectID(from: root)
-            ?? codeAssistCache[account.id]?.projectID
-            ?? (persistedProject?.isEmpty == false ? persistedProject : nil)
-        let (tier, rawTier) = Self.parseSubscriptionTier(from: root)
+        let parsedProjectID = Self.parseCloudCompanionProjectID(from: root)
+        let projectID: String?
+        if let parsedProjectID {
+            projectID = parsedProjectID
+        } else if allowPersistedProjectFallback {
+            projectID = codeAssistCache[account.id]?.projectID
+                ?? (persistedProject?.isEmpty == false ? persistedProject : nil)
+        } else {
+            projectID = nil
+        }
+        let (tier, rawTier, hasIdentifiableTier) = Self.parseSubscriptionTier(from: root)
+        let deferNestedValidationSignals = Self.hasUsableCodeAssistAccess(
+            in: root,
+            parsedProjectID: parsedProjectID
+        )
+        do {
+            try Self.checkValidationOrSuspensionSignals(
+                in: root,
+                rawBody: response.body,
+                deferNestedValidationSignals: deferNestedValidationSignals
+            )
+        } catch let blockingError as ProviderAdapterError {
+            codeAssistCache[account.id] = CachedCodeAssist(
+                projectID: projectID,
+                clearedStaleProjectID: !allowPersistedProjectFallback && parsedProjectID == nil,
+                tier: tier,
+                rawTier: rawTier,
+                hasIdentifiableTier: hasIdentifiableTier,
+                blockingError: blockingError,
+                fetchedAt: now
+            )
+            throw blockingError
+        }
+
         let entry = CachedCodeAssist(
             projectID: projectID,
+            clearedStaleProjectID: !allowPersistedProjectFallback && parsedProjectID == nil,
             tier: tier,
             rawTier: rawTier,
+            hasIdentifiableTier: hasIdentifiableTier,
+            blockingError: nil,
             fetchedAt: now
         )
         codeAssistCache[account.id] = entry
@@ -5992,7 +6283,9 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         return nil
     }
 
-    private static func parseSubscriptionTier(from root: [String: Any]) -> (SubscriptionTier, String?) {
+    private static func parseSubscriptionTier(
+        from root: [String: Any]
+    ) -> (SubscriptionTier, String?, hasIdentifiableTier: Bool) {
         var fallbackRaw: String?
 
         func resolveTierCandidate(_ candidate: Any?) -> (SubscriptionTier, String?)? {
@@ -6022,7 +6315,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
 
         for candidate in [root["paidTier"], root["currentTier"]] {
             if let matched = resolveTierCandidate(candidate) {
-                return matched
+                return (matched.0, matched.1, true)
             }
         }
 
@@ -6033,7 +6326,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             for entry in allowedTiers {
                 let isDefault = (entry["isDefault"] as? Bool) ?? (entry["is_default"] as? Bool) ?? false
                 if isDefault, let matched = resolveTierCandidate(entry) {
-                    return matched
+                    return (matched.0, matched.1, true)
                 }
             }
             for entry in allowedTiers {
@@ -6042,16 +6335,17 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                     .lowercased()
                 if entryID == "free-tier" {
                     if let matched = resolveTierCandidate(entry) {
-                        return matched
+                        return (matched.0, matched.1, true)
                     }
                     let rawID = (entry["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (.free, rawID ?? fallbackRaw)
+                    return (.free, rawID ?? fallbackRaw, true)
                 }
             }
         }
 
-        // Default fallback for loadCodeAssist when no paid/current/allowed tier matches is .free.
-        return (.free, fallbackRaw)
+        // Default fallback for loadCodeAssist when no paid/current/allowed tier matches is .free,
+        // flagged as unidentifiable so error/fallback paths never clobber a known stored account tier.
+        return (.free, fallbackRaw, false)
     }
 
     /// 5-tier HTTP 403 classification (strict precedence):
@@ -6342,15 +6636,73 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         return "\(base) \(actionURL)"
     }
 
-    private static func checkStructuredValidationSignals(in root: [String: Any]) throws {
-        let rootActionURL = extractHTTPSValidationOrAppealURL(from: root)
+    private static func hasUsableCodeAssistAccess(in root: [String: Any], parsedProjectID: String?) -> Bool {
+        if let parsedProjectID,
+           !parsedProjectID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return true
+        }
+
+        func hasNonEmptyTierValue(_ candidate: Any?) -> Bool {
+            if let str = candidate as? String {
+                return !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            if let dict = candidate as? [String: Any] {
+                if let id = dict["id"] as? String,
+                   !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    return true
+                }
+                if let name = dict["name"] as? String,
+                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    return true
+                }
+            }
+            return false
+        }
+
+        if hasNonEmptyTierValue(root["paidTier"]) || hasNonEmptyTierValue(root["currentTier"]) {
+            return true
+        }
+
+        if let allowedTiers = root["allowedTiers"] as? [[String: Any]] {
+            for entry in allowedTiers {
+                if (entry["isDefault"] as? Bool) == true || (entry["is_default"] as? Bool) == true {
+                    return true
+                }
+                if let id = (entry["id"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased(),
+                   id.contains("free-tier") || id == "free"
+                {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    private static func checkStructuredValidationSignals(
+        in root: [String: Any],
+        ignoreNestedSignals: Bool = false
+    ) throws {
+        let directTopLevelURL = validationActionURLKeys.compactMap { key -> String? in
+            guard let str = root[key] as? String else { return nil }
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }.first
+        let rootActionURL: String? = ignoreNestedSignals
+            ? validatedHTTPSURLString(directTopLevelURL)
+            : extractHTTPSValidationOrAppealURL(from: root)
 
         if let blocked = root["validationBlocked"] as? Bool, blocked {
             throw ProviderAdapterError.quarantinable(
                 reason: .validationBlocked,
                 message: validationBlockedMessage(
                     base: "Antigravity account requires interactive validation (validation_blocked).",
-                    actionURL: rootActionURL
+                    actionURL: rootActionURL ?? extractHTTPSValidationOrAppealURL(from: root)
                 )
             )
         }
@@ -6359,15 +6711,11 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                 reason: .validationBlocked,
                 message: validationBlockedMessage(
                     base: "Antigravity account requires interactive validation (validation_blocked).",
-                    actionURL: rootActionURL
+                    actionURL: rootActionURL ?? extractHTTPSValidationOrAppealURL(from: root)
                 )
             )
         }
-        if let rawDirectURL = validationActionURLKeys.compactMap({ key -> String? in
-            guard let str = root[key] as? String else { return nil }
-            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
-        }).first {
+        if let rawDirectURL = directTopLevelURL {
             throw ProviderAdapterError.quarantinable(
                 reason: .validationBlocked,
                 message: validationBlockedMessage(
@@ -6376,6 +6724,11 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                 )
             )
         }
+
+        guard !ignoreNestedSignals else {
+            return
+        }
+
         if let ineligible = root["ineligibleTiers"] as? [[String: Any]] {
             for tierEntry in ineligible {
                 let reasonCode = (tierEntry["reasonCode"] as? String ?? "").lowercased()
@@ -6415,7 +6768,11 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         }
     }
 
-    private static func checkValidationOrSuspensionSignals(in root: [String: Any], rawBody: Data) throws {
+    private static func checkValidationOrSuspensionSignals(
+        in root: [String: Any],
+        rawBody: Data,
+        deferNestedValidationSignals: Bool = false
+    ) throws {
         let rawText = String(decoding: rawBody, as: UTF8.self)
         let lowerBody = rawText.lowercased()
 
@@ -6432,6 +6789,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                     || reasonCode.contains("ban")
                     || reasonCode.contains("tos")
                     || reasonCode.contains("abuse")
+                    || isAccountSuspendedText(reasonCode)
                     || isAccountSuspendedText(reasonMessage)
                 {
                     throw ProviderAdapterError.quarantinable(
@@ -6442,33 +6800,40 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             }
         }
 
-        try checkStructuredValidationSignals(in: root)
-        let actionURL = extractHTTPSValidationOrAppealURL(from: root)
-            ?? extractHTTPSValidationOrAppealURLFromRawText(rawText)
-        try checkRawBodyValidationOrSuspension(lowerBody, actionURL: actionURL)
+        try checkStructuredValidationSignals(
+            in: root,
+            ignoreNestedSignals: deferNestedValidationSignals
+        )
+        let actionURL: String? = deferNestedValidationSignals
+            ? nil
+            : (extractHTTPSValidationOrAppealURL(from: root)
+                ?? extractHTTPSValidationOrAppealURLFromRawText(rawText))
+        try checkRawBodyValidationOrSuspension(
+            lowerBody,
+            actionURL: actionURL,
+            ignoreValidationSignals: deferNestedValidationSignals
+        )
     }
 
-    private static func checkRawBodyValidationOrSuspension(_ lower: String, actionURL: String? = nil) throws {
+    private static func checkRawBodyValidationOrSuspension(
+        _ lower: String,
+        actionURL: String? = nil,
+        ignoreValidationSignals: Bool = false
+    ) throws {
         if isLocationUnsupportedText(lower) {
             throw ProviderAdapterError.unsupportedOperation(
                 "Antigravity Cloud Code reported unsupported user location."
             )
         }
-        if lower.contains("account_suspended")
-            || lower.contains("account_banned")
-            || lower.contains("tos_violation")
-            || lower.contains("terms_of_service_violation")
-            || lower.contains("policy_violation")
-            || lower.contains("abuse_detected")
-            || lower.contains("user_disabled")
-            || lower.contains("account_disabled")
-        {
+        if isAccountSuspendedText(lower) {
             throw ProviderAdapterError.quarantinable(
                 reason: .accountSuspended,
                 message: "Antigravity Cloud Code reported account suspension/ban."
             )
         }
-        if lower.contains("validation_blocked") || lower.contains("validation_required") {
+        if !ignoreValidationSignals,
+           lower.contains("validation_blocked") || lower.contains("validation_required")
+        {
             throw ProviderAdapterError.quarantinable(
                 reason: .validationBlocked,
                 message: validationBlockedMessage(

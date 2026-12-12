@@ -273,6 +273,148 @@ struct SubscriptionTierAndQuarantineInfoTests {
         #expect(decodedActionAccount.quarantine?.actionURL == verifyURL)
         #expect(decodedActionAccount.isQuarantined(at: now))
     }
+
+    @Test("resolvedVerificationActionURL fills valueless Google authuser with percent-encoded email while preserving query items")
+    func resolvedVerificationActionURLFillsValuelessGoogleAuthUser() throws {
+        let rawURL = "https://accounts.google.com/v3/signin/continue?plt=synthetic-token-123&continue=https://developers.google.com/gemini-code-assist/auth/auth_success_gemini&sarp=1&scc=1&flowName=GlifWebSignIn&authuser"
+        let resolved = try #require(
+            resolvedVerificationActionURL(rawURL: rawURL, accountEmail: "  dev.user+1@example.com \n")
+        )
+        let components = try #require(URLComponents(url: resolved, resolvingAgainstBaseURL: false))
+        let queryItems = try #require(components.queryItems)
+        #expect(queryItems == [
+            URLQueryItem(name: "plt", value: "synthetic-token-123"),
+            URLQueryItem(name: "continue", value: "https://developers.google.com/gemini-code-assist/auth/auth_success_gemini"),
+            URLQueryItem(name: "sarp", value: "1"),
+            URLQueryItem(name: "scc", value: "1"),
+            URLQueryItem(name: "flowName", value: "GlifWebSignIn"),
+            URLQueryItem(name: "authuser", value: "dev.user+1@example.com"),
+        ])
+        let encodedQuery = try #require(components.percentEncodedQuery)
+        #expect(encodedQuery.contains("authuser=dev.user%2B1%40example.com"))
+
+        let quarantine = QuarantineInfo(
+            reasonCode: .validationBlocked,
+            quarantinedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            actionURL: rawURL
+        )
+        #expect(quarantine.resolvedActionURL(accountEmail: "dev.user+1@example.com") == resolved)
+        #expect(quarantine.actionURL == rawURL)
+    }
+
+    @Test("resolvedVerificationActionURL fills empty Google authuser= in place")
+    func resolvedVerificationActionURLFillsEmptyGoogleAuthUser() throws {
+        let trailingEmpty = "https://accounts.google.com/v3/signin/continue?flowName=GlifWebSignIn&authuser="
+        let resolvedTrailing = try #require(
+            resolvedVerificationActionURL(rawURL: trailingEmpty, accountEmail: "member@example.com")
+        )
+        let trailingItems = try #require(
+            URLComponents(url: resolvedTrailing, resolvingAgainstBaseURL: false)?.queryItems
+        )
+        #expect(trailingItems == [
+            URLQueryItem(name: "flowName", value: "GlifWebSignIn"),
+            URLQueryItem(name: "authuser", value: "member@example.com"),
+        ])
+
+        let middleCaseInsensitive = "https://accounts.google.com/v3/signin/continue?AuthUser=&flowName=GlifWebSignIn"
+        let resolvedMiddle = try #require(
+            resolvedVerificationActionURL(rawURL: middleCaseInsensitive, accountEmail: "member@example.com")
+        )
+        let middleItems = try #require(
+            URLComponents(url: resolvedMiddle, resolvingAgainstBaseURL: false)?.queryItems
+        )
+        #expect(middleItems == [
+            URLQueryItem(name: "authuser", value: "member@example.com"),
+            URLQueryItem(name: "flowName", value: "GlifWebSignIn"),
+        ])
+    }
+
+    @Test("resolvedVerificationActionURL appends authuser when Google URL omits it")
+    func resolvedVerificationActionURLAppendsMissingGoogleAuthUser() throws {
+        let withQuery = "https://accounts.google.com/v3/signin/continue?sarp=1&flowName=GlifWebSignIn"
+        let resolvedWithQuery = try #require(
+            resolvedVerificationActionURL(rawURL: withQuery, accountEmail: "member@example.com")
+        )
+        let withQueryItems = try #require(
+            URLComponents(url: resolvedWithQuery, resolvingAgainstBaseURL: false)?.queryItems
+        )
+        #expect(withQueryItems == [
+            URLQueryItem(name: "sarp", value: "1"),
+            URLQueryItem(name: "flowName", value: "GlifWebSignIn"),
+            URLQueryItem(name: "authuser", value: "member@example.com"),
+        ])
+
+        let withoutQuery = "https://accounts.google.com/v3/signin/continue"
+        let resolvedWithoutQuery = try #require(
+            resolvedVerificationActionURL(rawURL: withoutQuery, accountEmail: "member@example.com")
+        )
+        let withoutQueryItems = try #require(
+            URLComponents(url: resolvedWithoutQuery, resolvingAgainstBaseURL: false)?.queryItems
+        )
+        #expect(withoutQueryItems == [
+            URLQueryItem(name: "authuser", value: "member@example.com"),
+        ])
+    }
+
+    @Test("resolvedVerificationActionURL preserves existing non-empty Google authuser value")
+    func resolvedVerificationActionURLPreservesExistingAuthUser() throws {
+        let numericAuthUser = "https://accounts.google.com/v3/signin/continue?flowName=GlifWebSignIn&authuser=2"
+        let resolvedNumeric = try #require(
+            resolvedVerificationActionURL(rawURL: numericAuthUser, accountEmail: "member@example.com")
+        )
+        #expect(resolvedNumeric.absoluteString == numericAuthUser)
+
+        let emailAuthUser = "https://accounts.google.com/v3/signin/continue?flowName=GlifWebSignIn&authuser=other@example.com"
+        let resolvedEmail = try #require(
+            resolvedVerificationActionURL(rawURL: emailAuthUser, accountEmail: "member@example.com")
+        )
+        #expect(resolvedEmail.absoluteString == emailAuthUser)
+    }
+
+    @Test("resolvedVerificationActionURL leaves Google URL untouched when accountEmail is missing or blank")
+    func resolvedVerificationActionURLIgnoresBlankEmail() throws {
+        let rawURL = "https://accounts.google.com/v3/signin/continue?flowName=GlifWebSignIn&authuser"
+        let withNilEmail = try #require(resolvedVerificationActionURL(rawURL: rawURL, accountEmail: nil))
+        let withEmptyEmail = try #require(resolvedVerificationActionURL(rawURL: rawURL, accountEmail: ""))
+        let withBlankEmail = try #require(resolvedVerificationActionURL(rawURL: rawURL, accountEmail: "   \t\n "))
+        #expect(withNilEmail.absoluteString == rawURL)
+        #expect(withEmptyEmail.absoluteString == rawURL)
+        #expect(withBlankEmail.absoluteString == rawURL)
+    }
+
+    @Test("resolvedVerificationActionURL leaves non-Google or http URLs unchanged and rejects invalid schemes")
+    func resolvedVerificationActionURLHostAndSchemeBoundaries() throws {
+        let anthropicURL = "https://console.anthropic.com/settings/organization/verify?authuser="
+        let resolvedAnthropic = try #require(
+            resolvedVerificationActionURL(rawURL: anthropicURL, accountEmail: "member@example.com")
+        )
+        #expect(resolvedAnthropic.absoluteString == anthropicURL)
+
+        let chatgptURL = "https://chatgpt.com/auth/verify"
+        let resolvedChatGPT = try #require(
+            resolvedVerificationActionURL(rawURL: chatgptURL, accountEmail: "member@example.com")
+        )
+        #expect(resolvedChatGPT.absoluteString == chatgptURL)
+
+        let subdomainURL = "https://sub.accounts.google.com/v3/signin/continue?authuser="
+        let resolvedSubdomain = try #require(
+            resolvedVerificationActionURL(rawURL: subdomainURL, accountEmail: "member@example.com")
+        )
+        #expect(resolvedSubdomain.absoluteString == subdomainURL)
+
+        let insecureGoogleURL = "http://accounts.google.com/v3/signin/continue?authuser="
+        let resolvedInsecure = try #require(
+            resolvedVerificationActionURL(rawURL: insecureGoogleURL, accountEmail: "member@example.com")
+        )
+        #expect(resolvedInsecure.absoluteString == insecureGoogleURL)
+
+        #expect(resolvedVerificationActionURL(rawURL: "javascript:alert(1)", accountEmail: "member@example.com") == nil)
+        #expect(resolvedVerificationActionURL(rawURL: "file:///tmp/verify.html", accountEmail: "member@example.com") == nil)
+        #expect(resolvedVerificationActionURL(rawURL: "mailto:member@example.com", accountEmail: "member@example.com") == nil)
+        #expect(resolvedVerificationActionURL(rawURL: "https://", accountEmail: "member@example.com") == nil)
+        #expect(resolvedVerificationActionURL(rawURL: "   ", accountEmail: "member@example.com") == nil)
+        #expect(resolvedVerificationActionURL(rawURL: nil, accountEmail: "member@example.com") == nil)
+    }
 }
 
 @Suite("AutoSwitchEvaluator")

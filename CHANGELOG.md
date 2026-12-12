@@ -4,6 +4,22 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### English
+
+#### Bug fixes
+
+- Antigravity accounts that downgrade to the Free plan keep refreshing quota normally and update their plan badge to Free instead of getting stuck behind a false account verification prompt.
+- Clicking Open Verification on a Google verification prompt now targets the matching account in browsers signed in to multiple Google accounts, and manual refresh immediately re-checks verification status without waiting out the background cooldown.
+
+### 简体中文
+
+#### 问题修复
+
+- Antigravity 账号降级为 Free 方案后可继续正常刷新配额并将徽标更新为 Free，不再误陷账号验证提示。
+- 多 Google 账号登录的浏览器中点击「打开验证」会直接定位到对应账号，完成验证后点击手动刷新即可立即重查恢复，无需等待后台冷却结束。
+
 ## [0.2.0] - 2026-12-10
 
 ### English
