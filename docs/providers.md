@@ -44,7 +44,7 @@
   "displayName": "<DISPLAY_NAME>",
   "organizationId": "<ORG_UUID_OR_NULL>",
   "organizationName": "<ORG_NAME_OR_NULL>",
-  "subscriptionTier": "pro | max_5x | max_20x | plus | team | enterprise | ultra | free | unknown",
+  "subscriptionTier": "pro | max_5x | max_20x | plus | team | enterprise | ultra | ultra_5x | ultra_20x | free | unknown",
   "rawTier": "<RAW_PROVIDER_TIER_STRING>",
   "oauthClientKey": "<ANTIGRAVITY_ONLY: antigravity_enterprise | antigravity_gcp | null>",
   "credentialSlotId": "<KEYCHAIN_OR_VAULT_SLOT_ID>",
@@ -81,7 +81,7 @@
 {
   "accountId": "<TURNA_ACCOUNT_UUID>",
   "provider": "claude | codex | antigravity",
-  "tier": "pro | max_5x | max_20x | plus | team | enterprise | ultra | free | unknown",
+  "tier": "pro | max_5x | max_20x | plus | team | enterprise | ultra | ultra_5x | ultra_20x | free | unknown",
   "rawTier": "<RAW_TIER_STRING>",
   "fiveHourWindow": {
     "usedPercent": 42.5,
@@ -756,12 +756,12 @@ Antigravity 生态存在两套彼此独立的 Google OAuth Client 通道：
 > 3. 刷新执行前，Adapter 必须按该账号记录的 `oauthClientKey` 精确加载对应的 Client 配置（从本机安全配置/Keychain 或授权通道配置注入，绝不把私有 `client_secret` 硬编码进文档或仓库明文）。
 > 4. 若刷新返回 `unauthorized_client`，视为 `oauth_client_mismatch` 隔离错误（写入 `quarantine.reasonCode = "oauth_client_mismatch"`），**绝不自动遍历另一个 client 重试覆盖原绑定**，避免污染通道或触发异常风控。
 
-#### 4.1.3 隔离 `agy` CLI 浏览器登录与后台刷新（`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`）
+#### 4.1.3 隔离 `agy` CLI 浏览器登录与后台刷新（`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` + `AGY_UNIFIED_LOGIN=0`）
 
-当未配置自定义 Google OAuth Client 时，Turna 可直接复用本机 `agy` CLI 执行交互式浏览器登录与后台临期刷新，并强制在隔离环境中设置 **`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`** 与临时隔离 `HOME`（及 `XDG_CONFIG_HOME`）：
+当未配置自定义 Google OAuth Client 时，Turna 可直接复用本机 `agy` CLI 执行交互式浏览器登录与后台临期刷新，并强制在隔离环境中同时设置 **`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`**、**`AGY_UNIFIED_LOGIN=0`** 与临时隔离 `HOME`（及 `XDG_CONFIG_HOME`）：
 
-- **隔离 `agy login` 交互式浏览器登录**：在临时 `0700` 隔离 `HOME` 下运行 `agy login` 并注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`，使 `agy` 将新登录凭据仅落盘于隔离目录的文件 token 存储，而不访问 macOS Keychain（彻底杜绝隔离 `HOME` 下因找不到用户钥匙串而触发的 macOS Keychain 缺失弹窗），且全程**完全不触碰**宿主全局 `~/.gemini/*` 与 Keychain `gemini/antigravity`；登录完成后读取隔离凭据（必要时调用 `userinfo` 补齐邮箱与 `sub`）入库，并立即覆写擦除临时目录。
-- **隔离 `agy models` 后台刷新**：后台无 OAuth Client 的临期刷新回退同样在临时 `0700` 隔离 `HOME` 中注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 运行 `agy models`，既避免触发 macOS Keychain 缺失钥匙串弹窗，又确保正在使用的全局 `~/.gemini/*` 与 Keychain `gemini/antigravity` 不被后台刷新污染。
+- **隔离 `agy login` 交互式浏览器登录**：在临时 `0700` 隔离 `HOME` 下运行 `agy login`，同时注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 与 `AGY_UNIFIED_LOGIN=0`——前者使 `agy` 将新登录凭据仅落盘于隔离目录的文件 token 存储而不访问 macOS Keychain（彻底杜绝隔离 `HOME` 下因找不到用户钥匙串而触发的 macOS Keychain 缺失弹窗），后者确保 `agy 1.5.30+` 使用标准个人消费级（consumer）Cloud Code OAuth 客户端，而非仅面向 flexible-api 的统一登录（unified login）轨道；全程**完全不触碰**宿主全局 `~/.gemini/*` 与 Keychain `gemini/antigravity`，登录完成后读取隔离凭据（必要时调用 `userinfo` 补齐邮箱与 `sub`）入库，并立即覆写擦除临时目录。
+- **隔离 `agy models` 后台刷新**：后台无 OAuth Client 的临期刷新回退同样在临时 `0700` 隔离 `HOME` 中同时注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 与 `AGY_UNIFIED_LOGIN=0` 运行 `agy models`，使 `agy 1.5.30+` 保持在标准消费级 Cloud Code OAuth 客户端通道（不落入 flexible-api 专属 unified login 轨道），同时避免触发 macOS Keychain 缺失钥匙串弹窗，并确保正在使用的全局 `~/.gemini/*` 与 Keychain `gemini/antigravity` 不被后台刷新污染。
 
 ---
 
@@ -811,8 +811,9 @@ User-Agent: vscode/<VSCODE_VERSION> (Antigravity/<ANTIGRAVITY_VERSION>)
      }
      ```
    - 响应提取与验证判定：
-     - **先解析并缓存，再做验证检查**：HTTP 200 返回有效 JSON 后，先解析 `cloudaicompanionProject`（兼容字符串 `<GCP_PROJECT_ID>` 或对象 `{ "id": "<GCP_PROJECT_ID>" }`）与 `currentTier` / `paidTier`（`id`、`name`，归一化为 `QuotaSnapshot.tier`，如 `free` / `pro` / `ultra` / `enterprise`）并写入内存缓存，确保即便后续 Stage 1 或 Stage 2/3 命中 `validation_blocked`，仍保留权威最新档位用于自愈回写；
-     - **HTTP 200 验证拦截边界**：`location_unsupported` 与账号封禁信号（`account_suspended`）无条件生效；顶层显式 `validationBlocked` / `validation_blocked == true` 或顶层直接 `validationUrl` / `appealUrl` 仍立即触发 `validation_blocked` 隔离；但若响应中存在可用 `paidTier`、`currentTier`、`cloudaicompanionProject` 或 `allowedTiers` 中的默认 / `free-tier` 项，则不因 `ineligibleTiers` 或嵌套 `validationUrl` 在 Stage 1 提前阻断，而是继续进入 Stage 2/3——若 Stage 2/3 实返 HTTP 403 `VALIDATION_REQUIRED`，再由 403 分类器触发 `quarantined`（`reasonCode = "validation_blocked"`）并在 UI 透出诊断提示，同时保留第一段解析出的最新档位；仅当响应完全无可用层级/项目时，才由 `ineligibleTiers` / 嵌套 `validationUrl` 在 Stage 1 直接触发 `validation_blocked`。
+     - **先解析并缓存，再做验证检查**：HTTP 200 返回有效 JSON 后，先解析 `cloudaicompanionProject`（兼容字符串 `<GCP_PROJECT_ID>` 或对象 `{ "id": "<GCP_PROJECT_ID>" }`）与 `currentTier` / `paidTier`（`id`、`name`，归一化为 `QuotaSnapshot.tier`，如 `free` / `pro` / `ultra` / `ultra_5x` / `ultra_20x` / `enterprise`；其中 `g1-ultra-lite-tier` → `ultra_5x`（`Ultra 5×`）、`g1-ultra-tier` → `ultra_20x`（`Ultra 20×`），未细分倍率的通用 Ultra 标识映射为 `ultra`（`Ultra`））并写入内存缓存，确保即便后续 Stage 1 或 Stage 2/3 命中 `validation_blocked`，仍保留权威最新档位用于自愈回写；
+     - **客户端通道错配（`GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT` / `UNSUPPORTED_CLIENT`）与封禁判定边界**：`ineligibleTiers`（含 HTTP 200 与 HTTP 403 响应）中的 `GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT` 或 `UNSUPPORTED_CLIENT` 表示当前令牌签发自不兼容的 OAuth 客户端（如 unified login flexible-api 客户端访问个人消费级账号），**绝不因字符串含 `TOS` 误判为 `account_suspended`**；当响应中不存在可用的个人消费级 tier 或 `cloudaicompanionProject` 时，映射为 `quarantined`（`reasonCode = "oauth_client_mismatch"`），且忽略客户端错配响应中 `allowedTiers` 回退暴露的 `standard-tier`（绝不将 `standard-tier` 误持久化为 `Enterprise` / `enterprise`）；
+     - **HTTP 200 验证拦截边界**：`location_unsupported` 与真实账号封禁信号（`account_suspended`）无条件生效；顶层显式 `validationBlocked` / `validation_blocked == true` 或顶层直接 `validationUrl` / `appealUrl` 仍立即触发 `validation_blocked` 隔离；但若响应中存在可用 `paidTier`、`currentTier`、`cloudaicompanionProject` 或 `allowedTiers` 中的有效消费级默认 / `free-tier` 项（排除上述客户端错配下的 `standard-tier`），则不因 `ineligibleTiers` 或嵌套 `validationUrl` 在 Stage 1 提前阻断，而是继续进入 Stage 2/3——若 Stage 2/3 实返 HTTP 403 `VALIDATION_REQUIRED`，再由 403 分类器触发 `quarantined`（`reasonCode = "validation_blocked"`）并在 UI 透出诊断提示，同时保留第一段解析出的最新档位；仅当响应完全无可用消费级层级/项目时，才由 `ineligibleTiers` / 嵌套 `validationUrl` 在 Stage 1 直接触发对应隔离（客户端不匹配触发 `oauth_client_mismatch`，验证挑战触发 `validation_blocked`）。
    - 缓存与陈旧项目回退：`cloudaicompanionProject` 与档位信息随账号缓存（网络异常时作为回退，失效或 Stage 2/3 遇到 `400/404` 时强制不带持久化回退重查 `loadCodeAssist`；若带陈旧 `projectID` 在 Stage 2/3 仍命中 `400/404` 或无权威摘要的通用 `403`，则以空对象 `{}` 回退重试一次，成功后清除陈旧 `projectID`）。
 
 2. **第二段：`POST /v1internal:retrieveUserQuotaSummary`**

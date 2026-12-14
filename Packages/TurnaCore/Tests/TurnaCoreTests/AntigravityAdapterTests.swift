@@ -6622,13 +6622,14 @@ struct AntigravityExternalUserCLIRefreshFallbackTests {
         #expect(!FileManager.default.fileExists(atPath: homePath))
         #expect(request.environment?["XDG_CONFIG_HOME"] == isolatedHome.appendingPathComponent(".config", isDirectory: true).path)
         #expect(request.environment?["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
+        #expect(request.environment?["AGY_UNIFIED_LOGIN"] == "0")
         #expect(request.workingDirectoryPath == homePath)
         let environmentKeys = Set((request.environment ?? [:]).keys)
-        #expect(environmentKeys.isSuperset(of: ["HOME", "XDG_CONFIG_HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"]))
+        #expect(environmentKeys.isSuperset(of: ["HOME", "XDG_CONFIG_HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "AGY_UNIFIED_LOGIN"]))
         #expect(environmentKeys.isSubset(of: [
             "PATH", "TMPDIR", "USER", "LANG", "SSL_CERT_FILE",
             "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
-            "HOME", "XDG_CONFIG_HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+            "HOME", "XDG_CONFIG_HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "AGY_UNIFIED_LOGIN",
         ]))
 
         // The isolated CLI was handed the stale vault token plus the account email inside its own HOME.
@@ -7130,6 +7131,7 @@ struct AntigravityExternalUserCLIRefreshFallbackTests {
         #expect(call.request.workingDirectoryPath == isolatedHomePath)
         #expect(call.request.environment?["XDG_CONFIG_HOME"] == isolatedHomeURL.appendingPathComponent(".config", isDirectory: true).path)
         #expect(call.request.environment?["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
+        #expect(call.request.environment?["AGY_UNIFIED_LOGIN"] == "0")
         #expect(!FileManager.default.fileExists(atPath: isolatedHomePath))
 
         // Real sandbox homeDirectory and seeded live login remain completely untouched.
@@ -7830,6 +7832,8 @@ struct AntigravityLoadCodeAssistSelfHealTests {
         #expect(AntigravityAdapter.canonicalPlanString(for: .free) == "FREE")
         #expect(AntigravityAdapter.canonicalPlanString(for: .pro) == "PRO")
         #expect(AntigravityAdapter.canonicalPlanString(for: .ultra) == "ULTRA")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .ultra5x) == "ULTRA_5X")
+        #expect(AntigravityAdapter.canonicalPlanString(for: .ultra20x) == "ULTRA_20X")
         #expect(AntigravityAdapter.canonicalPlanString(for: .enterprise) == "ENTERPRISE")
         #expect(AntigravityAdapter.canonicalPlanString(for: .team) == "TEAM")
         #expect(AntigravityAdapter.canonicalPlanString(for: .plus) == "PLUS")
@@ -8096,6 +8100,341 @@ struct AntigravityLoadCodeAssistSelfHealTests {
                 Issue.record("Expected .transientNetwork when blocked cache entry is excluded from fallback, got \(error)")
                 return
             }
+        }
+    }
+
+    @Test("GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT maps to oauthClientMismatch without false suspension or enterprise misidentification, while valid paidTier succeeds and real TOS_VIOLATION still suspends")
+    func unsupportedClientIneligibleTierHandlingAndRealTosViolation() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let keychain = InMemoryKeychainStore()
+        let modelsSuccessBody = Data(
+            #"{"models":{"gemini-pro":{"displayName":"Gemini Pro","quotaInfo":{"remainingFraction":0.85}}}}"#.utf8
+        )
+
+        // 1. loadCodeAssist 200 with GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT + default standard-tier -> .oauthClientMismatch + hasIdentifiableTier == false (not .accountSuspended, not .enterprise).
+        let mismatchAccount = makeDowngradedUltraAccount(
+            id: "agy-client-mismatch-200",
+            email: "mismatch-200@example.test",
+            projectID: nil
+        )
+        try await seedCredentials(in: keychain, for: mismatchAccount, accessToken: "SYNTHETIC_MISMATCH_200")
+        let mismatchLoadBody = try jsonData([
+            "allowedTiers": [
+                ["id": "standard-tier", "name": "Standard", "isDefault": true],
+            ],
+            "ineligibleTiers": [
+                [
+                    "tier": "free-tier",
+                    "reasonCode": "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT",
+                    "reasonMessage": "Google Terms of Service is not supported by this client.",
+                ],
+            ],
+        ])
+        let mismatchTransport = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: mismatchLoadBody)
+            }
+            return HTTPResponse(statusCode: 200, body: modelsSuccessBody)
+        }
+        let mismatchAdapter = makeAdapter(
+            root: root.appendingPathComponent("mismatch-200", isDirectory: true),
+            keychain: keychain,
+            transport: mismatchTransport
+        )
+        do {
+            _ = try await mismatchAdapter.fetchQuota(for: mismatchAccount)
+            Issue.record("Expected .quarantinable(.oauthClientMismatch) for GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT + standard-tier")
+        } catch let error as ProviderAdapterError {
+            guard case let .quarantinable(reason, message) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(reason == .oauthClientMismatch)
+            #expect(message.contains("GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT"))
+        }
+        let mismatchMeta = await mismatchAdapter.cachedCodeAssistMetadata(for: mismatchAccount.id)
+        #expect(mismatchMeta?.hasIdentifiableTier == false)
+        #expect(mismatchMeta?.tier == .free)
+
+        // 1b. Same when `standard-tier` appears directly in `currentTier` alongside GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT and no project/paidTier.
+        let mismatchCurrentTierAccount = makeDowngradedUltraAccount(
+            id: "agy-client-mismatch-current-tier",
+            email: "mismatch-current@example.test",
+            projectID: nil
+        )
+        try await seedCredentials(in: keychain, for: mismatchCurrentTierAccount, accessToken: "SYNTHETIC_MISMATCH_CURRENT")
+        let mismatchCurrentBody = try jsonData([
+            "currentTier": ["id": "standard-tier", "name": "Standard"],
+            "ineligibleTiers": [
+                [
+                    "tier": "free-tier",
+                    "reasonCode": "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT",
+                    "reasonMessage": "Google Terms of Service is not supported by this client.",
+                ],
+            ],
+        ])
+        let mismatchCurrentAdapter = makeAdapter(
+            root: root.appendingPathComponent("mismatch-current", isDirectory: true),
+            keychain: keychain,
+            transport: MockHTTPTransport { _, _ in HTTPResponse(statusCode: 200, body: mismatchCurrentBody) }
+        )
+        do {
+            _ = try await mismatchCurrentAdapter.fetchQuota(for: mismatchCurrentTierAccount)
+            Issue.record("Expected .quarantinable(.oauthClientMismatch) for currentTier standard-tier + GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT")
+        } catch let error as ProviderAdapterError {
+            guard case let .quarantinable(reason, _) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(reason == .oauthClientMismatch)
+        }
+        let mismatchCurrentMeta = await mismatchCurrentAdapter.cachedCodeAssistMetadata(for: mismatchCurrentTierAccount.id)
+        #expect(mismatchCurrentMeta?.hasIdentifiableTier == false)
+
+        // 2. HTTP 403 with GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT -> .oauthClientMismatch (not .accountSuspended or generic 403).
+        let mismatch403Account = makeDowngradedUltraAccount(
+            id: "agy-client-mismatch-403",
+            email: "mismatch-403@example.test",
+            projectID: nil
+        )
+        try await seedCredentials(in: keychain, for: mismatch403Account, accessToken: "SYNTHETIC_MISMATCH_403")
+        let mismatch403Body = try jsonData([
+            "ineligibleTiers": [
+                [
+                    "tier": "free-tier",
+                    "reasonCode": "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT",
+                    "reasonMessage": "Google Terms of Service is not supported by this client.",
+                ],
+            ],
+        ])
+        let mismatch403Transport = MockHTTPTransport { _, _ in
+            HTTPResponse(statusCode: 403, body: mismatch403Body)
+        }
+        let mismatch403Adapter = makeAdapter(
+            root: root.appendingPathComponent("mismatch-403", isDirectory: true),
+            keychain: keychain,
+            transport: mismatch403Transport
+        )
+        do {
+            _ = try await mismatch403Adapter.fetchQuota(for: mismatch403Account)
+            Issue.record("Expected .quarantinable(.oauthClientMismatch) for HTTP 403 GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT")
+        } catch let error as ProviderAdapterError {
+            guard case let .quarantinable(reason, message) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(reason == .oauthClientMismatch)
+            #expect(message.contains("HTTP 403"))
+        }
+
+        // 3. GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT alongside valid paidTier + cloudaicompanionProject succeeds.
+        let paidSuccessAccount = makeDowngradedUltraAccount(
+            id: "agy-client-mismatch-paid-ok",
+            email: "mismatch-paid-ok@example.test",
+            projectID: nil
+        )
+        try await seedCredentials(in: keychain, for: paidSuccessAccount, accessToken: "SYNTHETIC_PAID_OK")
+        let paidWithIneligibleBody = try jsonData([
+            "cloudaicompanionProject": "proj-ultra-20x",
+            "paidTier": ["id": "g1-ultra-tier", "name": "Google AI Ultra"],
+            "ineligibleTiers": [
+                [
+                    "tier": "free-tier",
+                    "reasonCode": "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT",
+                    "reasonMessage": "Google Terms of Service is not supported by this client.",
+                ],
+            ],
+        ])
+        let paidSuccessTransport = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                return HTTPResponse(statusCode: 200, body: paidWithIneligibleBody)
+            }
+            if request.url.path.contains("retrieveUserQuotaSummary") {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(statusCode: 200, body: modelsSuccessBody)
+        }
+        let paidSuccessAdapter = makeAdapter(
+            root: root.appendingPathComponent("mismatch-paid-ok", isDirectory: true),
+            keychain: keychain,
+            transport: paidSuccessTransport
+        )
+        let paidSnap = try await paidSuccessAdapter.fetchQuota(for: paidSuccessAccount)
+        #expect(paidSnap.tier == .ultra20x)
+        #expect(paidSnap.rawTier == "g1-ultra-tier")
+        #expect(abs(paidSnap.primaryWindow.remainingFraction - 0.85) < 1e-6)
+        let paidMeta = await paidSuccessAdapter.cachedCodeAssistMetadata(for: paidSuccessAccount.id)
+        #expect(paidMeta?.hasIdentifiableTier == true)
+        #expect(paidMeta?.tier == .ultra20x)
+
+        // 4. Genuine TOS_VIOLATION in ineligibleTiers (both 200 loadCodeAssist and HTTP 403) still throws .accountSuspended.
+        let tos200Account = makeDowngradedUltraAccount(
+            id: "agy-tos-violation-200",
+            email: "tos-200@example.test",
+            projectID: nil
+        )
+        try await seedCredentials(in: keychain, for: tos200Account, accessToken: "SYNTHETIC_TOS_200")
+        let tosViolationBody = try jsonData([
+            "ineligibleTiers": [
+                [
+                    "tier": "g1-ultra-tier",
+                    "reasonCode": "TOS_VIOLATION",
+                    "reasonMessage": "Account rejected.",
+                ],
+            ],
+        ])
+        let tos200Adapter = makeAdapter(
+            root: root.appendingPathComponent("tos-200", isDirectory: true),
+            keychain: keychain,
+            transport: MockHTTPTransport { _, _ in HTTPResponse(statusCode: 200, body: tosViolationBody) }
+        )
+        do {
+            _ = try await tos200Adapter.fetchQuota(for: tos200Account)
+            Issue.record("Expected .quarantinable(.accountSuspended) for 200 TOS_VIOLATION")
+        } catch let error as ProviderAdapterError {
+            guard case let .quarantinable(reason, _) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(reason == .accountSuspended)
+        }
+
+        let tos403Account = makeDowngradedUltraAccount(
+            id: "agy-tos-violation-403",
+            email: "tos-403@example.test",
+            projectID: nil
+        )
+        try await seedCredentials(in: keychain, for: tos403Account, accessToken: "SYNTHETIC_TOS_403")
+        let tos403Adapter = makeAdapter(
+            root: root.appendingPathComponent("tos-403", isDirectory: true),
+            keychain: keychain,
+            transport: MockHTTPTransport { _, _ in HTTPResponse(statusCode: 403, body: tosViolationBody) }
+        )
+        do {
+            _ = try await tos403Adapter.fetchQuota(for: tos403Account)
+            Issue.record("Expected .quarantinable(.accountSuspended) for 403 TOS_VIOLATION")
+        } catch let error as ProviderAdapterError {
+            guard case let .quarantinable(reason, _) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(reason == .accountSuspended)
+        }
+    }
+
+    @Test("Ultra 5x (g1-ultra-lite-tier), Ultra 20x (g1-ultra-tier), g1Tier, and generic Ultra classification")
+    func ultra5xUltra20xG1TierAndGenericUltraClassification() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let keychain = InMemoryKeychainStore()
+        let modelsBody = Data(
+            #"{"models":{"gemini-pro":{"displayName":"Gemini Pro","quotaInfo":{"remainingFraction":0.70}}}}"#.utf8
+        )
+
+        let cases: [(id: String, token: String, loadPayload: [String: Any], expectedTier: SubscriptionTier, expectedRaw: String)] = [
+            (
+                "agy-u5x",
+                "SYNTHETIC_U5X",
+                [
+                    "cloudaicompanionProject": "proj-u5x",
+                    "paidTier": ["id": "g1-ultra-lite-tier", "name": "Google AI Ultra Lite"],
+                ],
+                .ultra5x,
+                "g1-ultra-lite-tier"
+            ),
+            (
+                "agy-u20x",
+                "SYNTHETIC_U20X",
+                [
+                    "cloudaicompanionProject": "proj-u20x",
+                    "paidTier": ["id": "g1-ultra-tier", "name": "Google AI Ultra"],
+                ],
+                .ultra20x,
+                "g1-ultra-tier"
+            ),
+            (
+                "agy-g1tier",
+                "SYNTHETIC_G1TIER",
+                [
+                    "g1Tier": ["id": "g1-ultra-tier", "name": "Google AI Ultra"],
+                    "ineligibleTiers": [
+                        [
+                            "tier": "free-tier",
+                            "reasonCode": "GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT",
+                            "reasonMessage": "Google Terms of Service is not supported by this client.",
+                        ],
+                    ],
+                ],
+                .ultra20x,
+                "g1-ultra-tier"
+            ),
+            (
+                "agy-g1tier-snake",
+                "SYNTHETIC_G1TIER_SNAKE",
+                [
+                    "g1_tier": "g1_ultra_lite_tier",
+                    "currentTier": ["id": "free-tier", "name": "Free"],
+                ],
+                .ultra5x,
+                "g1_ultra_lite_tier"
+            ),
+            (
+                "agy-generic-ultra",
+                "SYNTHETIC_GENERIC_ULTRA",
+                [
+                    "cloudaicompanionProject": "proj-generic-u",
+                    "paidTier": ["id": "ultra-tier", "name": "Ultra"],
+                ],
+                .ultra,
+                "ultra-tier"
+            ),
+            (
+                "agy-helium",
+                "SYNTHETIC_HELIUM",
+                [
+                    "cloudaicompanionProject": "proj-helium",
+                    "paidTier": ["id": "helium-2026"],
+                ],
+                .ultra,
+                "helium-2026"
+            ),
+        ]
+
+        let payloadsByToken: [String: Data] = try Dictionary(
+            uniqueKeysWithValues: cases.map { ($0.token, try jsonData($0.loadPayload)) }
+        )
+
+        let transport = MockHTTPTransport { request, _ in
+            if request.url.path.contains("loadCodeAssist") {
+                let auth = request.headers["Authorization"] ?? ""
+                let bearerToken = auth.hasPrefix("Bearer ")
+                    ? String(auth.dropFirst("Bearer ".count))
+                    : auth
+                if let body = payloadsByToken[bearerToken] {
+                    return HTTPResponse(statusCode: 200, body: body)
+                }
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            if request.url.path.contains("retrieveUserQuotaSummary") {
+                return HTTPResponse(statusCode: 200, body: Data("{}".utf8))
+            }
+            return HTTPResponse(statusCode: 200, body: modelsBody)
+        }
+        let adapter = makeAdapter(root: root, keychain: keychain, transport: transport)
+
+        for entry in cases {
+            let account = makeDowngradedUltraAccount(
+                id: entry.id,
+                email: "\(entry.id)@example.test",
+                projectID: nil
+            )
+            try await seedCredentials(in: keychain, for: account, accessToken: entry.token)
+            let snap = try await adapter.fetchQuota(for: account)
+            #expect(snap.tier == entry.expectedTier)
+            #expect(snap.rawTier == entry.expectedRaw)
         }
     }
 }

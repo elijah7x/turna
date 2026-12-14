@@ -605,7 +605,54 @@ struct RefreshSchedulerTests {
         }
     }
 
-    @Test("canPollQuota blocks non-validationBlocked quarantines even for manual refresh")
+    @Test("canPollQuota allows manual refresh for accountSuspended while blocking automatic triggers and disabled accounts")
+    func canPollQuotaAllowsManualRefreshForAccountSuspendedOnly() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let quarantine = QuarantineInfo(
+            reasonCode: .accountSuspended,
+            message: "Account suspended.",
+            quarantinedAt: now
+        )
+        let account = AccountProfile(
+            id: AccountID("synthetic-ag-account-suspended"),
+            provider: .antigravity,
+            label: "Synthetic Suspended",
+            email: "synthetic-suspended@example.com",
+            isEnabled: true,
+            quarantinedUntil: nil,
+            health: .quarantined,
+            quarantine: quarantine
+        )
+
+        #expect(account.isQuarantined(at: now))
+        #expect(account.canPollQuota(for: .manualUserRefresh, at: now))
+
+        let automaticReasons: [RefreshTriggerReason] = [
+            .periodicTick,
+            .initialStartup,
+            .wakeFromSleep,
+            .networkRestored,
+            .postSwitchVerify,
+        ]
+        for reason in automaticReasons {
+            #expect(!account.canPollQuota(for: reason, at: now))
+        }
+
+        let disabledAccount = AccountProfile(
+            id: AccountID("synthetic-ag-account-suspended-disabled"),
+            provider: .antigravity,
+            label: "Synthetic Suspended Disabled",
+            email: "synthetic-suspended-disabled@example.com",
+            isEnabled: false,
+            quarantinedUntil: nil,
+            health: .quarantined,
+            quarantine: quarantine
+        )
+        #expect(!disabledAccount.canPollQuota(for: .manualUserRefresh, at: now))
+        #expect(!disabledAccount.canPollQuota(for: .periodicTick, at: now))
+    }
+
+    @Test("canPollQuota blocks auth/client quarantines even for manual refresh")
     func canPollQuotaBlocksOtherQuarantineReasonsOnManualRefresh() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let cooldownEnd = now.addingTimeInterval(600)
@@ -614,7 +661,6 @@ struct RefreshSchedulerTests {
             .invalidToken,
             .revoked,
             .oauthClientMismatch,
-            .accountSuspended,
         ]
 
         for reasonCode in hardReasons {

@@ -223,7 +223,7 @@ enum MenuBarPalette {
 
     static func isAccentedTier(_ tier: SubscriptionTier) -> Bool {
         switch tier {
-        case .ultra, .max20x, .max5x, .team, .enterprise, .go:
+        case .ultra, .ultra5x, .ultra20x, .max20x, .max5x, .team, .enterprise, .go:
             return true
         case .pro, .plus, .free, .unknown:
             return false
@@ -232,7 +232,7 @@ enum MenuBarPalette {
 
     static func tierCapsuleColors(for tier: SubscriptionTier) -> (text: NSColor, fill: NSColor, border: NSColor) {
         switch tier {
-        case .ultra:
+        case .ultra, .ultra5x, .ultra20x:
             return (tierUltraText, tierUltraFill, tierUltraBorder)
         case .max20x, .max5x:
             return (tierTerracottaText, tierTerracottaFill, tierTerracottaBorder)

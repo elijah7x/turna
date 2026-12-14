@@ -3373,6 +3373,7 @@ public final class TurnaRuntime {
                     updatedProfile.health == .degraded
                         || updatedProfile.health == .rateLimited
                         || updatedProfile.quarantine?.reasonCode == .validationBlocked
+                        || updatedProfile.quarantine?.reasonCode == .accountSuspended
                         || (updatedProfile.health == .quarantined && !updatedProfile.isQuarantined(at: now))
                 ) {
                     updatedProfile.health = isActive ? .active : .ready
@@ -4427,6 +4428,7 @@ public final class TurnaRuntime {
         adoptAsActive: Bool,
         now: Date
     ) async throws -> AccountProfile {
+        await persistenceTask?.value
         let existingDoc = try await stateStore.loadAccounts()
         let existingState = try await stateStore.loadState()
         let provider = candidate.profile.provider

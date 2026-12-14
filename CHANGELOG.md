@@ -4,6 +4,32 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+### English
+
+#### New features
+
+- Antigravity Ultra accounts now distinguish Ultra 5× and Ultra 20× plan badges across both the main window and the menu bar, mirroring Claude's Max 5× and Max 20× presentation.
+
+#### Bug fixes
+
+- Antigravity browser sign-in now always uses the standard consumer session, preventing freshly added Ultra accounts from showing an Enterprise badge or getting falsely marked as unavailable for automatic switching.
+- Accounts signed in on an incompatible channel now show a clear channel mismatch prompt for one-click re-authorization instead of a suspension warning, and manual refresh immediately re-checks restricted accounts.
+- Clearing accounts and signing back in right away no longer races with pending removal cleanup.
+
+### 简体中文
+
+#### 新功能
+
+- Antigravity Ultra 账号现已在主窗口与菜单栏区分显示 Ultra 5× 与 Ultra 20× 徽标，与 Claude 的 Max 5× / Max 20× 呈现保持一致。
+
+#### 问题修复
+
+- Antigravity「使用浏览器登录」现固定采用标准消费者会话，避免新添加的 Ultra 账号误显示为 Enterprise 徽标或被误判为「该账号当前不可用于自动切号」。
+- 此前通过不兼容通道登录的账号会明确提示通道不匹配并引导一键重新授权，不再误报受限；手动刷新也会立即重查受限账号状态。
+- 清空账号后立刻重新添加或同步不再与后台删除清理产生竞态。
+
 ## [0.2.3] - 2026-12-14
 
 ### English

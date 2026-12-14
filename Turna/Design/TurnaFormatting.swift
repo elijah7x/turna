@@ -244,7 +244,7 @@ public enum TurnaFormatting: Sendable {
 
     /// Maps an account's subscription tier to a clean badge label, or `nil` for `.unknown`.
     public static func tierBadgeText(for profile: AccountProfile) -> String? {
-        tierBadgeText(for: profile.subscriptionTier)
+        tierBadgeText(for: profile.subscriptionTier.refined(withRawTier: profile.rawTier))
     }
 
     public static func tierBadgeText(for tier: SubscriptionTier) -> String? {
@@ -265,6 +265,10 @@ public enum TurnaFormatting: Sendable {
             return "Enterprise"
         case .ultra:
             return "Ultra"
+        case .ultra5x:
+            return "Ultra 5×"
+        case .ultra20x:
+            return "Ultra 20×"
         case .free:
             return "Free"
         case .unknown:
@@ -285,7 +289,7 @@ public enum TurnaFormatting: Sendable {
         }
         let snapshotRaw = snapshot?.rawTier?.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawTier = (snapshotRaw?.isEmpty == false) ? snapshotRaw : account.rawTier
-        return (tier, rawTier)
+        return (tier.refined(withRawTier: rawTier), rawTier)
     }
 
     /// Formats the degraded status message when no quota snapshot exists yet.

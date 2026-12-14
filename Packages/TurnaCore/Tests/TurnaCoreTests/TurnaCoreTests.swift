@@ -200,6 +200,80 @@ struct SubscriptionTierAndQuarantineInfoTests {
         #expect(decodedRawGoAccount.rawTier == "go")
     }
 
+    @Test("SubscriptionTier Ultra 5x/20x/generic round-trip through Codable and refined(withRawTier:) refines legacy .ultra")
+    func subscriptionTierUltraVariantsCodableAndRefinement() throws {
+        #expect(SubscriptionTier(rawValue: "ultra") == .ultra)
+        #expect(SubscriptionTier(rawValue: "ultra_5x") == .ultra5x)
+        #expect(SubscriptionTier(rawValue: "ultra_20x") == .ultra20x)
+        #expect(SubscriptionTier.ultra.rawValue == "ultra")
+        #expect(SubscriptionTier.ultra5x.rawValue == "ultra_5x")
+        #expect(SubscriptionTier.ultra20x.rawValue == "ultra_20x")
+        #expect(SubscriptionTier.allCases.contains(.ultra))
+        #expect(SubscriptionTier.allCases.contains(.ultra5x))
+        #expect(SubscriptionTier.allCases.contains(.ultra20x))
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let encodedUltra5x = try encoder.encode(SubscriptionTier.ultra5x)
+        let encodedUltra20x = try encoder.encode(SubscriptionTier.ultra20x)
+        let encodedUltra = try encoder.encode(SubscriptionTier.ultra)
+        #expect(String(decoding: encodedUltra5x, as: UTF8.self) == "\"ultra_5x\"")
+        #expect(String(decoding: encodedUltra20x, as: UTF8.self) == "\"ultra_20x\"")
+        #expect(String(decoding: encodedUltra, as: UTF8.self) == "\"ultra\"")
+        #expect(try decoder.decode(SubscriptionTier.self, from: encodedUltra5x) == .ultra5x)
+        #expect(try decoder.decode(SubscriptionTier.self, from: encodedUltra20x) == .ultra20x)
+        #expect(try decoder.decode(SubscriptionTier.self, from: encodedUltra) == .ultra)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for (tier, rawTier) in [
+            (SubscriptionTier.ultra5x, "g1-ultra-lite-tier"),
+            (SubscriptionTier.ultra20x, "g1-ultra-tier"),
+            (SubscriptionTier.ultra, "ultra-tier"),
+        ] {
+            let profile = AccountProfile(
+                id: AccountID("agy-\(tier.rawValue)"),
+                provider: .antigravity,
+                label: "\(tier.rawValue)@example.test",
+                email: "\(tier.rawValue)@example.test",
+                subscriptionTier: tier,
+                rawTier: rawTier,
+                createdAt: now,
+                updatedAt: now
+            )
+            let roundTripped = try decoder.decode(AccountProfile.self, from: encoder.encode(profile))
+            #expect(roundTripped == profile)
+            #expect(roundTripped.subscriptionTier == tier)
+            #expect(roundTripped.rawTier == rawTier)
+        }
+
+        // Legacy `.ultra` refines into `.ultra5x` / `.ultra20x` based on rawTier tokens.
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "g1-ultra-lite-tier") == .ultra5x)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "g1_ultra_lite") == .ultra5x)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "  Google AI Ultra Lite  ") == .ultra5x)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "Ultra 5x") == .ultra5x)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "ULTRA 5×") == .ultra5x)
+
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "g1-ultra-tier") == .ultra20x)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "g1_ultra_tier") == .ultra20x)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "Ultra 20x") == .ultra20x)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "Google AI Ultra 20×") == .ultra20x)
+
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "ultra-tier") == .ultra)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "helium-2026") == .ultra)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "Google AI Ultra") == .ultra)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: nil) == .ultra)
+        #expect(SubscriptionTier.ultra.refined(withRawTier: "   ") == .ultra)
+
+        // Non-`.ultra` tiers are never altered by refined(withRawTier:).
+        #expect(SubscriptionTier.pro.refined(withRawTier: "g1-ultra-tier") == .pro)
+        #expect(SubscriptionTier.free.refined(withRawTier: "g1-ultra-lite-tier") == .free)
+        #expect(SubscriptionTier.ultra5x.refined(withRawTier: "g1-ultra-tier") == .ultra5x)
+        #expect(SubscriptionTier.ultra20x.refined(withRawTier: "g1-ultra-lite-tier") == .ultra20x)
+    }
+
     @Test("QuarantineInfo.actionURL initializes, round-trips, and legacy JSON without actionURL decodes with nil")
     func quarantineInfoActionURLInitAndBackwardCompatibleDecoding() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)

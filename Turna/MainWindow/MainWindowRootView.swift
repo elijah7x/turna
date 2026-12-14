@@ -275,7 +275,7 @@ enum TurnaMainWindowFormat {
     }
 
     static func tierDisplayName(_ tier: SubscriptionTier, rawTier: String? = nil) -> String? {
-        if let badge = TurnaFormatting.tierBadgeText(for: tier) {
+        if let badge = TurnaFormatting.tierBadgeText(for: tier.refined(withRawTier: rawTier)) {
             return badge
         }
         let trimmed = rawTier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1187,7 +1187,7 @@ struct TurnaTierCrestView: View {
 
     private var variant: CrestVariant {
         switch tier {
-        case .ultra:
+        case .ultra, .ultra5x, .ultra20x:
             return .flagshipUltra
         case .max20x:
             return .flagshipMax20

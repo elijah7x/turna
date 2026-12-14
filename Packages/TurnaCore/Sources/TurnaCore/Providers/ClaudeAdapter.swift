@@ -4766,7 +4766,7 @@ internal enum ClaudePayloadCodec: Sendable {
         tier: SubscriptionTier
     ) -> String? {
         switch tier {
-        case .ultra:
+        case .ultra, .ultra5x, .ultra20x:
             return "ultra"
         case .enterprise:
             return "enterprise"

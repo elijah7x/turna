@@ -43,9 +43,33 @@ public enum SubscriptionTier: String, CaseIterable, Codable, Equatable, Hashable
     case team
     case enterprise
     case ultra
+    case ultra5x = "ultra_5x"
+    case ultra20x = "ultra_20x"
     case go
     case free
     case unknown
+
+    public func refined(withRawTier rawTier: String?) -> SubscriptionTier {
+        guard self == .ultra,
+              let lower = rawTier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !lower.isEmpty
+        else {
+            return self
+        }
+        if lower.contains("g1-ultra-lite")
+            || lower.contains("g1_ultra_lite")
+            || (lower.contains("ultra") && (lower.contains("lite") || lower.contains("5x") || lower.contains("5×")))
+        {
+            return .ultra5x
+        }
+        if lower.contains("g1-ultra-tier")
+            || lower.contains("g1_ultra_tier")
+            || (lower.contains("ultra") && (lower.contains("20x") || lower.contains("20×")))
+        {
+            return .ultra20x
+        }
+        return self
+    }
 }
 
 public enum AntigravityOAuthClientKey: String, CaseIterable, Codable, Equatable, Hashable, Sendable {

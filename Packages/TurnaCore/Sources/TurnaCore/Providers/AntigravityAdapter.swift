@@ -1682,6 +1682,10 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             return "PRO"
         case .ultra:
             return "ULTRA"
+        case .ultra5x:
+            return "ULTRA_5X"
+        case .ultra20x:
+            return "ULTRA_20X"
         case .enterprise:
             return "ENTERPRISE"
         case .team:
@@ -1811,6 +1815,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         subprocessEnv["HOME"] = tempHome.path
         subprocessEnv["XDG_CONFIG_HOME"] = tempConfigDir.path
         subprocessEnv["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+        subprocessEnv["AGY_UNIFIED_LOGIN"] = "0"
 
         let urlObserver = ObservedGoogleAuthURLBuffer()
         let request = SubprocessRequest(
@@ -2597,6 +2602,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         subprocessEnv["HOME"] = tempHome.path
         subprocessEnv["XDG_CONFIG_HOME"] = tempConfigDir.path
         subprocessEnv["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+        subprocessEnv["AGY_UNIFIED_LOGIN"] = "0"
 
         let request = SubprocessRequest(
             executablePath: agyPath,
@@ -6778,10 +6784,19 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             return nil
         }
 
-        for candidate in [root["paidTier"], root["currentTier"]] {
+        let hasUnsupportedClient = hasUnsupportedClientIneligibleTier(in: root)
+        let hasParsedProject = parseCloudCompanionProjectID(from: root) != nil
+
+        for candidate in [root["paidTier"], root["g1Tier"], root["g1_tier"]] {
             if let matched = resolveTierCandidate(candidate) {
                 return (matched.0, matched.1, true)
             }
+        }
+        if let currentTier = root["currentTier"],
+           !(hasUnsupportedClient && !hasParsedProject && isStandardTierFallback(currentTier)),
+           let matched = resolveTierCandidate(currentTier)
+        {
+            return (matched.0, matched.1, true)
         }
 
         if let allowedTiers = root["allowedTiers"] as? [[String: Any]] {
@@ -6790,7 +6805,11 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             // like standard-tier or g1-pro-tier for free/restricted accounts).
             for entry in allowedTiers {
                 let isDefault = (entry["isDefault"] as? Bool) ?? (entry["is_default"] as? Bool) ?? false
-                if isDefault, let matched = resolveTierCandidate(entry) {
+                guard isDefault else { continue }
+                if hasUnsupportedClient && isStandardTierFallback(entry) {
+                    continue
+                }
+                if let matched = resolveTierCandidate(entry) {
                     return (matched.0, matched.1, true)
                 }
             }
@@ -6862,7 +6881,6 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                         || isAccountSuspendedText(reasonMessage)
                         || reasonCode.contains("suspend")
                         || reasonCode.contains("ban")
-                        || reasonCode.contains("tos")
                         || reasonCode.contains("abuse")
                     {
                         throw ProviderAdapterError.quarantinable(
@@ -6875,6 +6893,13 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
 
             // Tier 3: Validation challenge.
             try checkStructuredValidationSignals(in: root)
+
+            if hasUnsupportedClientIneligibleTier(in: root) {
+                throw ProviderAdapterError.quarantinable(
+                    reason: .oauthClientMismatch,
+                    message: "Antigravity sign-in channel does not support consumer quota checks (HTTP 403); re-authorize via Sign in with Browser."
+                )
+            }
         } else {
             // Tier 2 on non-JSON body.
             if isAccountSuspendedText(lowerBody) {
@@ -7018,6 +7043,46 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             || lower.contains("service has been disabled")
     }
 
+    private static func isStandardTierFallback(_ candidate: Any?) -> Bool {
+        let rawID: String?
+        if let dict = candidate as? [String: Any] {
+            rawID = (dict["id"] as? String) ?? (dict["name"] as? String)
+        } else if let str = candidate as? String {
+            rawID = str
+        } else {
+            rawID = nil
+        }
+        guard let lower = rawID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !lower.isEmpty
+        else {
+            return false
+        }
+        let isFreeTier = lower.contains("free-tier") || lower == "free"
+        return !isFreeTier
+            && (lower.contains("standard-tier")
+                || lower.contains("standard_tier")
+                || lower == "standard")
+    }
+
+    private static func isUnsupportedClientReasonCode(_ lower: String) -> Bool {
+        lower == "google_tos_not_supported_by_client" || lower == "unsupported_client"
+    }
+
+    private static func hasUnsupportedClientIneligibleTier(in root: [String: Any]) -> Bool {
+        guard let ineligible = root["ineligibleTiers"] as? [[String: Any]] else {
+            return false
+        }
+        return ineligible.contains { tierEntry in
+            let rawCode = (tierEntry["reasonCode"] as? String)
+                ?? (tierEntry["reason_code"] as? String)
+                ?? ""
+            let reasonCode = rawCode
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            return isUnsupportedClientReasonCode(reasonCode)
+        }
+    }
+
     private static func isValidationChallengeText(_ lower: String) -> Bool {
         lower.contains("validation_required")
             || lower.contains("validation_blocked")
@@ -7127,19 +7192,30 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             return false
         }
 
-        if hasNonEmptyTierValue(root["paidTier"]) || hasNonEmptyTierValue(root["currentTier"]) {
+        let hasUnsupportedClient = hasUnsupportedClientIneligibleTier(in: root)
+        if hasNonEmptyTierValue(root["paidTier"])
+            || hasNonEmptyTierValue(root["g1Tier"])
+            || hasNonEmptyTierValue(root["g1_tier"])
+        {
+            return true
+        }
+        if hasNonEmptyTierValue(root["currentTier"]),
+           !(hasUnsupportedClient && isStandardTierFallback(root["currentTier"]))
+        {
             return true
         }
 
         if let allowedTiers = root["allowedTiers"] as? [[String: Any]] {
             for entry in allowedTiers {
-                if (entry["isDefault"] as? Bool) == true || (entry["is_default"] as? Bool) == true {
-                    return true
-                }
                 if let id = (entry["id"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .lowercased(),
                    id.contains("free-tier") || id == "free"
+                {
+                    return true
+                }
+                if !hasUnsupportedClient,
+                   (entry["isDefault"] as? Bool) == true || (entry["is_default"] as? Bool) == true
                 {
                     return true
                 }
@@ -7252,7 +7328,6 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                 }
                 if reasonCode.contains("suspend")
                     || reasonCode.contains("ban")
-                    || reasonCode.contains("tos")
                     || reasonCode.contains("abuse")
                     || isAccountSuspendedText(reasonCode)
                     || isAccountSuspendedText(reasonMessage)
@@ -7278,6 +7353,12 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             actionURL: actionURL,
             ignoreValidationSignals: deferNestedValidationSignals
         )
+        if !deferNestedValidationSignals && hasUnsupportedClientIneligibleTier(in: root) {
+            throw ProviderAdapterError.quarantinable(
+                reason: .oauthClientMismatch,
+                message: "Antigravity sign-in channel does not support consumer quota checks (GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT); re-authorize via Sign in with Browser."
+            )
+        }
     }
 
     private static func checkRawBodyValidationOrSuspension(
@@ -8783,6 +8864,18 @@ internal enum AntigravityJSONHelpers: Sendable {
         let lower = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return nil }
 
+        if lower.contains("g1-ultra-lite")
+            || lower.contains("g1_ultra_lite")
+            || (lower.contains("ultra") && (lower.contains("lite") || lower.contains("5x") || lower.contains("5×")))
+        {
+            return .ultra5x
+        }
+        if lower.contains("g1-ultra-tier")
+            || lower.contains("g1_ultra_tier")
+            || (lower.contains("ultra") && (lower.contains("20x") || lower.contains("20×")))
+        {
+            return .ultra20x
+        }
         if lower.contains("ultra") || lower.contains("helium") {
             return .ultra
         }
