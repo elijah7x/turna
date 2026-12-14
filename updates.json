@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "version": "0.2.2",
-  "build": "6",
+  "version": "0.2.3",
+  "build": "7",
   "minimum_system_version": "15.0",
-  "download_url": "https://github.com/elijah7x/turna/releases/download/v0.2.2/Turna-0.2.2-6.dmg",
-  "sha256": "fe5aba57c58bc19911f23d7be6bb217d603da823540049f73d076a8aadc85062",
-  "size": 2549940,
-  "notes": "## English\n\n### Refinements\n\n- Auto-switch is now controlled directly by each provider's own switch across Claude, Codex, and Antigravity, without a separate Global Auto-Switch setting in General that could silently pause active provider rules.\n\n### Bug fixes\n\n- Background quota refreshes now follow system-wide keyboard and mouse activity instead of only clicks inside Turna, preventing long uninterrupted coding sessions from throttling polling and missing automatic account switches.\n\n## 简体中文\n\n### 优化改进\n\n- 自动切号回归由 Claude、Codex 与 Antigravity 各自的开关独立控制，不再额外设置容易遮蔽单服务商开关状态的「全局自动切号」总开关。\n\n### 问题修复\n\n- 后台轮询改为依据系统级键鼠活跃状态判定空闲，在代码工具中长时间专注工作、未点击 Turna 界面时不再误降轮询频率或跳过备用账号刷新。\n",
-  "published_at": "2026-12-14T04:57:20Z"
+  "download_url": "https://github.com/elijah7x/turna/releases/download/v0.2.3/Turna-0.2.3-7.dmg",
+  "sha256": "b162ca7146c737fbceff97a4e19f07b94e38be0645aff12ddbe72d4e7ec90047",
+  "size": 2579096,
+  "notes": "## English\n\n### New features\n\n- Antigravity accounts can now be added directly through Sign in with Browser whenever the Antigravity CLI is installed, letting you sign in to multiple accounts repeatedly without configuring a custom OAuth client or signing out your current CLI session.\n\n### Bug fixes\n\n- Background Antigravity refreshes no longer trigger repeated macOS \"Keychain Not Found\" dialogs when refreshing credentials in an isolated environment.\n- Sync Current CLI Login now reliably picks up the active Antigravity CLI account after switching or re-signing in, updates matching accounts in place without duplicates, and stays clear of unrelated credentials after signing out.\n\n## 简体中文\n\n### 新功能\n\n- 本机已安装 Antigravity CLI 时，Antigravity「添加账号」可直接点击「使用浏览器登录」反复添加多个账号，无需手动配置自定义 OAuth 客户端，也不必先登出当前 CLI 会话。\n\n### 问题修复\n\n- 后台隔离刷新 Antigravity 凭据时不再反复弹出 macOS「找不到用于储存“antigravity”的钥匙串」系统提示框。\n- 退出并重新登录 Antigravity CLI 后，点击「同步当前 CLI 登录」可准确同步当前活跃账号并与既有账号原地合并去重，登出后也不会误认其他遗留登录态。\n",
+  "published_at": "2026-12-14T11:09:46Z"
 }
