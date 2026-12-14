@@ -677,4 +677,90 @@ struct RefreshSchedulerTests {
             #expect(account.canPollQuota(for: reason, at: afterCooldown))
         }
     }
+
+    @Test("UserIdleTimeResolver prevents deep idle while actively working in another app")
+    func userIdleTimeResolverUsesSystemInputWhenWorkingInAnotherApp() {
+        let idle = UserIdleTimeResolver.effectiveIdleSeconds(
+            systemInputIdleSeconds: 5,
+            appInteractiveIdleSeconds: 3600
+        )
+        #expect(idle == 5)
+        #expect(idle < 1800)
+    }
+
+    @Test("UserIdleTimeResolver reports deep idle when both system input and app are idle")
+    func userIdleTimeResolverReportsDeepIdleWhenAwayFromKeyboardAndMouse() {
+        let idle = UserIdleTimeResolver.effectiveIdleSeconds(
+            systemInputIdleSeconds: 2400,
+            appInteractiveIdleSeconds: 2400
+        )
+        #expect(idle == 2400)
+        #expect(idle >= 1800)
+    }
+
+    @Test("UserIdleTimeResolver prefers recent Turna interaction when HID idle is higher")
+    func userIdleTimeResolverPrefersRecentAppInteraction() {
+        let idle = UserIdleTimeResolver.effectiveIdleSeconds(
+            systemInputIdleSeconds: 1900,
+            appInteractiveIdleSeconds: 10
+        )
+        #expect(idle == 10)
+    }
+
+    @Test("UserIdleTimeResolver falls back to clamped app idle when system HID idle is invalid or unavailable")
+    func userIdleTimeResolverFallsBackAndClampsInvalidValues() {
+        let invalidSystemInputs: [TimeInterval?] = [nil, -1, TimeInterval.nan, TimeInterval.infinity, -TimeInterval.infinity]
+        for systemIdle in invalidSystemInputs {
+            #expect(
+                UserIdleTimeResolver.effectiveIdleSeconds(
+                    systemInputIdleSeconds: systemIdle,
+                    appInteractiveIdleSeconds: 420
+                ) == 420
+            )
+            #expect(
+                UserIdleTimeResolver.effectiveIdleSeconds(
+                    systemInputIdleSeconds: systemIdle,
+                    appInteractiveIdleSeconds: -15
+                ) == 0.0
+            )
+            #expect(
+                UserIdleTimeResolver.effectiveIdleSeconds(
+                    systemInputIdleSeconds: systemIdle,
+                    appInteractiveIdleSeconds: .nan
+                ) == 0.0
+            )
+            #expect(
+                UserIdleTimeResolver.effectiveIdleSeconds(
+                    systemInputIdleSeconds: systemIdle,
+                    appInteractiveIdleSeconds: .infinity
+                ) == 0.0
+            )
+            #expect(
+                UserIdleTimeResolver.effectiveIdleSeconds(
+                    systemInputIdleSeconds: systemIdle,
+                    appInteractiveIdleSeconds: -TimeInterval.infinity
+                ) == 0.0
+            )
+        }
+
+        // Valid system HID idle still clamps invalid app interactive idle to 0.0.
+        #expect(
+            UserIdleTimeResolver.effectiveIdleSeconds(
+                systemInputIdleSeconds: 500,
+                appInteractiveIdleSeconds: -10
+            ) == 0.0
+        )
+        #expect(
+            UserIdleTimeResolver.effectiveIdleSeconds(
+                systemInputIdleSeconds: 500,
+                appInteractiveIdleSeconds: .nan
+            ) == 0.0
+        )
+        #expect(
+            UserIdleTimeResolver.effectiveIdleSeconds(
+                systemInputIdleSeconds: 500,
+                appInteractiveIdleSeconds: .infinity
+            ) == 0.0
+        )
+    }
 }

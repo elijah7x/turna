@@ -1,5 +1,6 @@
 import AppKit
 import AppUpdateKit
+import CoreGraphics
 import Foundation
 import ServiceManagement
 import TurnaCore
@@ -67,7 +68,6 @@ public struct TurnaUISnapshot: Equatable, Sendable {
     public var committedActiveAccountIDs: [ProviderID: AccountID]
     public var snapshots: [AccountID: QuotaSnapshot]
     public var policies: [ProviderID: AutoSwitchPolicy]
-    public var globalAutoSwitchEnabled: Bool
     public var showMenuBarPercentage: Bool
     public var menuBarWindowMode: MenuBarWindowMode
     public var menuBarProvider: ProviderID
@@ -98,7 +98,6 @@ public struct TurnaUISnapshot: Equatable, Sendable {
         committedActiveAccountIDs: [ProviderID: AccountID] = [:],
         snapshots: [AccountID: QuotaSnapshot] = [:],
         policies: [ProviderID: AutoSwitchPolicy] = [:],
-        globalAutoSwitchEnabled: Bool = true,
         showMenuBarPercentage: Bool = true,
         menuBarWindowMode: MenuBarWindowMode = .fiveHour,
         menuBarProvider: ProviderID = .claude,
@@ -124,7 +123,6 @@ public struct TurnaUISnapshot: Equatable, Sendable {
         self.committedActiveAccountIDs = committedActiveAccountIDs
         self.snapshots = snapshots
         self.policies = policies
-        self.globalAutoSwitchEnabled = globalAutoSwitchEnabled
         self.showMenuBarPercentage = showMenuBarPercentage
         self.menuBarWindowMode = menuBarWindowMode
         self.menuBarProvider = menuBarProvider
@@ -554,6 +552,7 @@ public final class TurnaRuntime {
     private var switchNotificationToggleGeneration: UInt64 = 0
 
     private let clock: @Sendable () -> Date
+    private let systemInputIdleSecondsProvider: @Sendable () -> TimeInterval?
     private var lastUserInteractiveAt: Date
     private var isScreenLocked = false
     private var isDisplayAsleep = false
@@ -571,7 +570,14 @@ public final class TurnaRuntime {
     private var nextBackgroundTaskID: UInt64 = 0
     private var backgroundTasks: [UInt64: Task<Void, Never>] = [:]
 
-    public init(paths: TurnaPaths = .live()) {
+    public init(
+        paths: TurnaPaths = .live(),
+        systemInputIdleSecondsProvider: @escaping @Sendable () -> TimeInterval? = {
+            let anyInputEvent = CGEventType(rawValue: ~0) ?? .tapDisabledByUserInput
+            let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInputEvent)
+            return (seconds.isFinite && seconds >= 0.0) ? seconds : nil
+        }
+    ) {
         let resolvedHome = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
         let logger = TurnaLogger(logFileURL: paths.currentLogFileURL)
         let stateStore = TurnaStateStore(paths: paths)
@@ -689,6 +695,7 @@ public final class TurnaRuntime {
         self.switchCoordinator = switchCoordinator
         let runtimeClock: @Sendable () -> Date = Date.init
         self.clock = runtimeClock
+        self.systemInputIdleSecondsProvider = systemInputIdleSecondsProvider
         self.lastUserInteractiveAt = runtimeClock()
         self.snapshot = TurnaUISnapshot()
 
@@ -1104,15 +1111,6 @@ public final class TurnaRuntime {
     }
 
     // MARK: - Settings & Policy Mutations
-
-    public func setGlobalAutoSwitchEnabled(_ enabled: Bool) {
-        updateSnapshot { next in
-            next.globalAutoSwitchEnabled = enabled
-        }
-        persistStateMutation { doc in
-            doc.globalAutoSwitchEnabled = enabled
-        }
-    }
 
     public func setProviderAutoSwitchEnabled(_ enabled: Bool, for provider: ProviderID) {
         var updated = snapshot.policy(for: provider)
@@ -2203,7 +2201,6 @@ public final class TurnaRuntime {
             next.committedActiveAccountIDs = savedStateDoc.activeAccountIDs
             next.activeAccountIDs = switchCoordinator.displayedActiveAccountIDs
             next.policies = savedStateDoc.policies
-            next.globalAutoSwitchEnabled = savedStateDoc.globalAutoSwitchEnabled
             next.hasDismissedImportWizard = savedStateDoc.hasDismissedImportWizard
             for provider in touchedProviders {
                 if liveAdoptedProviders.contains(provider) {
@@ -2245,7 +2242,10 @@ public final class TurnaRuntime {
         lines.append("AutoUpdateEnabled: \(autoUpdateEnabled)")
         lines.append("OS: \(osVersion)")
         lines.append("NetworkOnline: \(currentSnapshot.isNetworkOnline)")
-        lines.append("GlobalAutoSwitchEnabled: \(currentSnapshot.globalAutoSwitchEnabled)")
+        let autoSwitchSummary = ProviderID.allCases
+            .map { "\($0.rawValue)=\(currentSnapshot.policy(for: $0).isEnabled)" }
+            .joined(separator: ", ")
+        lines.append("AutoSwitchEnabled: \(autoSwitchSummary)")
         lines.append("ShowMenuBarPercentage: \(currentSnapshot.showMenuBarPercentage)")
         lines.append("MenuBarWindowMode: \(currentSnapshot.menuBarWindowMode.rawValue)")
         lines.append("MenuBarProvider: \(currentSnapshot.menuBarProvider.rawValue)")
@@ -2861,7 +2861,6 @@ public final class TurnaRuntime {
             next.activeAccountIDs = switchCoordinator.displayedActiveAccountIDs
             next.snapshots = hydratedStateDoc.snapshots
             next.policies = hydratedStateDoc.policies
-            next.globalAutoSwitchEnabled = hydratedStateDoc.globalAutoSwitchEnabled
             next.showMenuBarPercentage = hydratedStateDoc.menuBarWindowMode != .off
             next.menuBarWindowMode = hydratedStateDoc.menuBarWindowMode
             next.menuBarProvider = resolvedInitialMenuBarProvider
@@ -3466,7 +3465,6 @@ public final class TurnaRuntime {
     private func evaluateAutoSwitchIfEligible(for provider: ProviderID, now: Date) async -> Bool {
         guard !isShuttingDown,
               let adapter = adapters[provider],
-              snapshot.globalAutoSwitchEnabled,
               snapshot.policy(for: provider).isEnabled,
               snapshot.switchingStates[provider] == nil
         else {
@@ -3511,7 +3509,6 @@ public final class TurnaRuntime {
         // Re-validate @MainActor state after async pre-switch preparation before dispatching switch.
         let checkNow = Date()
         guard !isShuttingDown,
-              snapshot.globalAutoSwitchEnabled,
               snapshot.policy(for: provider).isEnabled,
               snapshot.switchingStates[provider] == nil,
               snapshot.committedActiveAccountIDs[provider] == activeBeforeEval,
@@ -3761,12 +3758,16 @@ public final class TurnaRuntime {
         let pollAllEligibleCandidates = (reason == .manualUserRefresh || reason == .initialStartup || reason == .wakeFromSleep)
         let bypassAccountBackoff = (reason == .manualUserRefresh)
         let isPeriodicTick = (reason == .periodicTick)
-        let idleSeconds = max(0.0, now.timeIntervalSince(lastUserInteractiveAt))
+        let appInteractiveIdleSeconds = max(0.0, now.timeIntervalSince(lastUserInteractiveAt))
+        let idleSeconds = UserIdleTimeResolver.effectiveIdleSeconds(
+            systemInputIdleSeconds: systemInputIdleSecondsProvider(),
+            appInteractiveIdleSeconds: appInteractiveIdleSeconds
+        )
         let isPowerConstrainedOrDeepIdle = isScreenLocked
             || isDisplayAsleep
             || ProcessInfo.processInfo.isLowPowerModeEnabled
             || idleSeconds >= Self.deepIdleThresholdSeconds
-        let effectivePolicyEnabled = snapshot.globalAutoSwitchEnabled && policy.isEnabled
+        let effectivePolicyEnabled = policy.isEnabled
 
         var selected: [AccountProfile] = []
         if let activeID = activeAccountID,
@@ -4405,7 +4406,6 @@ public final class TurnaRuntime {
             next.committedActiveAccountIDs = savedStateDoc.activeAccountIDs
             next.activeAccountIDs = switchCoordinator.displayedActiveAccountIDs
             next.policies = savedStateDoc.policies
-            next.globalAutoSwitchEnabled = savedStateDoc.globalAutoSwitchEnabled
             next.providerErrors.removeValue(forKey: resolvedAccount.provider)
             next.accountErrors.removeValue(forKey: resolvedAccount.id)
             if didAdoptLiveActiveSource {
@@ -4522,7 +4522,7 @@ public final class TurnaRuntime {
 
     private func shouldPreExpiryFreshenStandbyAccount(for provider: ProviderID, now: Date) -> Bool {
         let policy = snapshot.policy(for: provider)
-        guard snapshot.globalAutoSwitchEnabled && policy.isEnabled else {
+        guard policy.isEnabled else {
             return false
         }
         guard let activeID = snapshot.committedActiveAccountIDs[provider],

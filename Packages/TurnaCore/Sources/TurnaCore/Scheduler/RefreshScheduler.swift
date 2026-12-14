@@ -787,3 +787,23 @@ public actor RefreshScheduler {
         waiters.forEach { $0.resume() }
     }
 }
+
+// MARK: - User Idle Time Resolution
+
+public enum UserIdleTimeResolver {
+    public static func effectiveIdleSeconds(
+        systemInputIdleSeconds: TimeInterval?,
+        appInteractiveIdleSeconds: TimeInterval
+    ) -> TimeInterval {
+        let clampedAppIdle = appInteractiveIdleSeconds.isFinite
+            ? max(0.0, appInteractiveIdleSeconds)
+            : 0.0
+        guard let rawSystemIdle = systemInputIdleSeconds,
+              rawSystemIdle.isFinite,
+              rawSystemIdle >= 0.0
+        else {
+            return clampedAppIdle
+        }
+        return min(rawSystemIdle, clampedAppIdle)
+    }
+}

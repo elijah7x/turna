@@ -54,7 +54,6 @@ public struct StateDocument: Codable, Equatable, Sendable {
     public var activeAccountIDs: [ProviderID: AccountID]
     public var snapshots: [AccountID: QuotaSnapshot]
     public var policies: [ProviderID: AutoSwitchPolicy]
-    public var globalAutoSwitchEnabled: Bool
     public var showMenuBarPercentage: Bool
     public var menuBarWindowMode: MenuBarWindowMode
     public var menuBarProvider: ProviderID?
@@ -77,7 +76,6 @@ public struct StateDocument: Codable, Equatable, Sendable {
         activeAccountIDs: [ProviderID: AccountID] = [:],
         snapshots: [AccountID: QuotaSnapshot] = [:],
         policies: [ProviderID: AutoSwitchPolicy] = [:],
-        globalAutoSwitchEnabled: Bool = true,
         showMenuBarPercentage: Bool = true,
         codexAppRestartStrategy: CodexAppRestartStrategy = .notifyOnly,
         enableClaudeHaikuProbe: Bool = false,
@@ -100,7 +98,6 @@ public struct StateDocument: Codable, Equatable, Sendable {
         self.activeAccountIDs = activeAccountIDs
         self.snapshots = snapshots
         self.policies = policies
-        self.globalAutoSwitchEnabled = globalAutoSwitchEnabled
         self.showMenuBarPercentage = resolvedMode != .off
         self.menuBarWindowMode = resolvedMode
         self.menuBarProvider = menuBarProvider
@@ -124,7 +121,6 @@ public struct StateDocument: Codable, Equatable, Sendable {
         case activeAccountIDs
         case snapshots
         case policies
-        case globalAutoSwitchEnabled
         case showMenuBarPercentage
         case menuBarWindowMode
         case menuBarProvider
@@ -149,7 +145,6 @@ public struct StateDocument: Codable, Equatable, Sendable {
         self.activeAccountIDs = try container.decodeIfPresent([ProviderID: AccountID].self, forKey: .activeAccountIDs) ?? [:]
         self.snapshots = try container.decodeIfPresent([AccountID: QuotaSnapshot].self, forKey: .snapshots) ?? [:]
         self.policies = try container.decodeIfPresent([ProviderID: AutoSwitchPolicy].self, forKey: .policies) ?? [:]
-        self.globalAutoSwitchEnabled = try container.decodeIfPresent(Bool.self, forKey: .globalAutoSwitchEnabled) ?? true
         let decodedShowMenuBarPercentage = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarPercentage) ?? true
         self.showMenuBarPercentage = decodedShowMenuBarPercentage
         self.menuBarWindowMode = try container.decodeIfPresent(MenuBarWindowMode.self, forKey: .menuBarWindowMode)

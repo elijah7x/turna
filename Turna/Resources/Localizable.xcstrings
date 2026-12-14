@@ -2273,54 +2273,6 @@
         }
       }
     },
-    "Global Auto-Switch": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Global Auto-Switch"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全局自动切号"
-          }
-        }
-      }
-    },
-    "Global Auto-Switch is currently paused in General settings.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Global Auto-Switch is currently paused in General settings."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全局自动切号当前已在“通用”设置中暂停。"
-          }
-        }
-      }
-    },
-    "Global auto-switch paused": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Global auto-switch paused"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全局自动切号已暂停"
-          }
-        }
-      }
-    },
     "Google Cloud (GCP)": {
       "localizations": {
         "en": {
@@ -5021,22 +4973,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "同步中…"
-          }
-        }
-      }
-    },
-    "Temporarily pauses automatic switching across all providers while keeping individual provider rules intact.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Temporarily pauses automatic switching across all providers while keeping individual provider rules intact."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "临时暂停所有服务商的自动切号，同时保留各服务商的独立策略配置。"
           }
         }
       }

@@ -271,7 +271,6 @@ struct TurnaStateStoreTests {
                     criticalBucketIDs: ["seven_day_sonnet"]
                 ),
             ],
-            globalAutoSwitchEnabled: true,
             showMenuBarPercentage: true,
             codexAppRestartStrategy: .gracefulRestart,
             enableClaudeHaikuProbe: true,
@@ -306,11 +305,11 @@ struct TurnaStateStoreTests {
 
         let updatedTime = now.addingTimeInterval(60)
         let updatedState = try await store.updateState(now: updatedTime) { state in
-            state.globalAutoSwitchEnabled = false
+            state.enableSwitchNotifications = true
         }
-        #expect(updatedState.globalAutoSwitchEnabled == false)
+        #expect(updatedState.enableSwitchNotifications == true)
         #expect(updatedState.updatedAt == updatedTime)
-        #expect(try await store.loadState().globalAutoSwitchEnabled == false)
+        #expect(try await store.loadState().enableSwitchNotifications == true)
     }
 
     @Test("Rejects persisting JSON containing any forbidden plaintext token or JWT pattern")

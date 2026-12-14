@@ -4,6 +4,28 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-14
+
+### English
+
+#### Refinements
+
+- Auto-switch is now controlled directly by each provider's own switch across Claude, Codex, and Antigravity, without a separate Global Auto-Switch setting in General that could silently pause active provider rules.
+
+#### Bug fixes
+
+- Background quota refreshes now follow system-wide keyboard and mouse activity instead of only clicks inside Turna, preventing long uninterrupted coding sessions from throttling polling and missing automatic account switches.
+
+### 简体中文
+
+#### 优化改进
+
+- 自动切号回归由 Claude、Codex 与 Antigravity 各自的开关独立控制，不再额外设置容易遮蔽单服务商开关状态的「全局自动切号」总开关。
+
+#### 问题修复
+
+- 后台轮询改为依据系统级键鼠活跃状态判定空闲，在代码工具中长时间专注工作、未点击 Turna 界面时不再误降轮询频率或跳过备用账号刷新。
+
 ## [0.2.1] - 2026-12-12
 
 ### English

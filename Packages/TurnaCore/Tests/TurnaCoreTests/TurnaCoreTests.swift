@@ -647,7 +647,6 @@ struct StateDocumentSwitchNotificationAndSplitBrainPauseTests {
         // Both fields populated alongside existing state.
         let enabled = StateDocument(
             activeAccountIDs: [.claude: AccountID("claude-a"), .codex: AccountID("codex-b")],
-            globalAutoSwitchEnabled: false,
             hasDismissedImportWizard: true,
             updatedAt: now,
             enableSwitchNotifications: true,
@@ -658,7 +657,6 @@ struct StateDocumentSwitchNotificationAndSplitBrainPauseTests {
         #expect(decoded.enableSwitchNotifications)
         #expect(decoded.splitBrainAutoPausedProviders == [.claude, .codex, .antigravity])
         #expect(decoded.activeAccountIDs == [.claude: AccountID("claude-a"), .codex: AccountID("codex-b")])
-        #expect(decoded.globalAutoSwitchEnabled == false)
         #expect(decoded.hasDismissedImportWizard)
 
         // Wire format: plain JSON keys carrying raw provider identifiers.
@@ -711,13 +709,16 @@ struct StateDocumentSwitchNotificationAndSplitBrainPauseTests {
         let legacy = try decoder.decode(StateDocument.self, from: Data(legacyJSON.utf8))
         #expect(legacy.enableSwitchNotifications == false)
         #expect(legacy.splitBrainAutoPausedProviders.isEmpty)
-        // Untouched legacy fields still decode as before.
+        // Untouched legacy fields still decode as before, and obsolete globalAutoSwitchEnabled is ignored.
         #expect(legacy.schemaVersion == StateDocument.currentSchemaVersion)
         #expect(legacy.activeAccountIDs == [.claude: AccountID("claude-legacy")])
-        #expect(legacy.globalAutoSwitchEnabled)
         #expect(legacy.menuBarWindowMode == .off)
         #expect(legacy.hasDismissedImportWizard)
         #expect(legacy.updatedAt == now)
+
+        let legacyDisabledJSON = #"{"schemaVersion":1,"activeAccountIDs":{"claude":"claude-legacy"},"globalAutoSwitchEnabled":false,"showMenuBarPercentage":false,"hasDismissedImportWizard":true,"updatedAt":"2027-01-15T08:00:00Z"}"#
+        let legacyDisabled = try decoder.decode(StateDocument.self, from: Data(legacyDisabledJSON.utf8))
+        #expect(legacyDisabled == legacy)
 
         // Empty object.
         let empty = try decoder.decode(StateDocument.self, from: Data("{}".utf8))
@@ -751,13 +752,14 @@ struct StateDocumentSwitchNotificationAndSplitBrainPauseTests {
         #expect(loadedLegacy.splitBrainAutoPausedProviders.isEmpty)
         #expect(loadedLegacy.activeAccountIDs == [.claude: AccountID("claude-legacy")])
 
-        // Saving after a legacy load writes both keys explicitly (forward migration for newer readers).
+        // Saving after a legacy load writes both keys explicitly and drops obsolete globalAutoSwitchEnabled.
         let migrated = try await store.updateState(now: now) { document in
             document.enableSwitchNotifications = true
         }
         let savedObject = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: paths.stateFileURL)) as? [String: Any])
         #expect(savedObject["enableSwitchNotifications"] as? Bool == true)
         #expect((savedObject["splitBrainAutoPausedProviders"] as? [String])?.isEmpty == true)
+        #expect(savedObject["globalAutoSwitchEnabled"] == nil)
         #expect(migrated.enableSwitchNotifications && migrated.splitBrainAutoPausedProviders.isEmpty)
     }
 }

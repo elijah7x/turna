@@ -66,7 +66,7 @@ struct OverviewAndImportView: View {
         let anyProviderPolicyEnabled = ProviderID.allCases.contains { provider in
             viewModel.snapshot.policy(for: provider).isEnabled
         }
-        guard viewModel.snapshot.globalAutoSwitchEnabled, anyProviderPolicyEnabled else {
+        guard anyProviderPolicyEnabled else {
             return .paused
         }
         let hasEligibleAutoSwitchPair = ProviderID.allCases.contains { provider in

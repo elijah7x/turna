@@ -899,9 +899,7 @@ public final class MenuBarController: NSObject {
         let selectedPolicy = snapshot.policy(for: selectedProvider)
         let syncText = Self.footerSyncText(for: selectedProvider, in: snapshot, now: now)
         let autoHint: String
-        if !snapshot.globalAutoSwitchEnabled {
-            autoHint = String(localized: "Global auto-switch paused")
-        } else if selectedPolicy.isEnabled {
+        if selectedPolicy.isEnabled {
             let thresholdPercent = Int((selectedPolicy.triggerRemainingFraction * 100.0).rounded())
             autoHint = String(localized: "≤\(thresholdPercent)% switch")
         } else {
@@ -980,7 +978,7 @@ public final class MenuBarController: NSObject {
         return TurnaProviderRailItemView.RailState(
             isSelected: provider == selectedProvider,
             hasAccounts: !accounts.isEmpty,
-            isAutoSwitchEnabled: snapshot.globalAutoSwitchEnabled && snapshot.policy(for: provider).isEnabled,
+            isAutoSwitchEnabled: snapshot.policy(for: provider).isEnabled,
             primaryWindowLabel: primaryWindowLabel,
             primaryRemaining: primaryRemaining,
             secondaryWindowLabel: secondaryWindowLabel,
@@ -1015,7 +1013,6 @@ public final class MenuBarController: NSObject {
             providerSnapshots: providerSnapshots,
             activeAccountError: activeAccountError,
             policy: snapshot.policy(for: provider),
-            isGlobalAutoSwitchEnabled: snapshot.globalAutoSwitchEnabled,
             isSwitching: snapshot.switchingStates[provider] != nil,
             isRefreshing: snapshot.refreshingProviders.contains(provider),
             rollbackNotice: snapshot.rollbackNotices[provider],

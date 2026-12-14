@@ -778,10 +778,6 @@ final class MainWindowViewModel {
         runtime.switchAccount(provider: provider, to: accountID, reason: .manual)
     }
 
-    func setGlobalAutoSwitchEnabled(_ enabled: Bool) {
-        runtime.setGlobalAutoSwitchEnabled(enabled)
-    }
-
     func updatePolicy(_ policy: AutoSwitchPolicy, for provider: ProviderID) {
         runtime.updatePolicy(policy, for: provider)
     }

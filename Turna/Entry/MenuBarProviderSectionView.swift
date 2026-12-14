@@ -1821,7 +1821,6 @@ final class MenuBarProviderDetailView: NSView {
         let providerSnapshots: [AccountID: QuotaSnapshot]
         let activeAccountError: String?
         let policy: AutoSwitchPolicy
-        let isGlobalAutoSwitchEnabled: Bool
         let isSwitching: Bool
         let isRefreshing: Bool
         let rollbackNotice: SwitchRollbackNotice?
@@ -2306,7 +2305,6 @@ final class MenuBarProviderDetailView: NSView {
 
         autoSwitchLabel.stringValue = String(localized: "Auto-Switch")
         autoSwitchLabel.textColor = MenuBarPalette.inkTertiary
-        autoSwitchControl.alphaValue = state.isGlobalAutoSwitchEnabled ? 1.0 : 0.6
         autoSwitchControl.setAccessibilityLabel("\(state.provider.displayName) \(String(localized: "Auto-Switch"))")
         autoSwitchControl.setOn(state.policy.isEnabled, animated: !providerChanged && autoSwitchControl.isOn != state.policy.isEnabled)
 

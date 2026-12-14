@@ -108,25 +108,6 @@ struct SettingsAndDiagnosticsView: View {
                 }
 
                 TurnaSettingsRow(
-                    String(localized: "Global Auto-Switch"),
-                    subtitle: String(
-                        localized: "Temporarily pauses automatic switching across all providers while keeping individual provider rules intact."
-                    ),
-                    showTopDivider: true
-                ) {
-                    Toggle(
-                        String(localized: "Global Auto-Switch"),
-                        isOn: Binding(
-                            get: { viewModel.snapshot.globalAutoSwitchEnabled },
-                            set: { viewModel.setGlobalAutoSwitchEnabled($0) }
-                        )
-                    )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
-
-                TurnaSettingsRow(
                     String(localized: "Auto-Switch Notifications"),
                     subtitle: String(
                         localized: "Show a macOS notification when Turna automatically switches accounts or a session expires."
@@ -154,8 +135,8 @@ struct SettingsAndDiagnosticsView: View {
         let provider = viewModel.policySettingsProvider
         let currentPolicy = viewModel.policy(for: provider)
         let cooldownMinutes = max(1, min(15, Int((currentPolicy.cooldownSeconds / 60.0).rounded())))
-        let isPolicyActive = currentPolicy.isEnabled && viewModel.snapshot.globalAutoSwitchEnabled
-        let dependentRowOpacity: Double = isPolicyActive ? 1.0 : (currentPolicy.isEnabled ? 0.6 : 0.45)
+        let isPolicyActive = currentPolicy.isEnabled
+        let dependentRowOpacity: Double = isPolicyActive ? 1.0 : 0.45
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
@@ -169,13 +150,6 @@ struct SettingsAndDiagnosticsView: View {
                     options: ProviderID.allCases.map { item in
                         TurnaSegmentOption(item.displayName, value: item)
                     }
-                )
-            }
-
-            if !viewModel.snapshot.globalAutoSwitchEnabled {
-                TurnaCalmBanner(
-                    severity: .neutral,
-                    text: String(localized: "Global Auto-Switch is currently paused in General settings.")
                 )
             }
 
