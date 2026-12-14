@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "version": "0.2.1",
-  "build": "5",
+  "version": "0.2.2",
+  "build": "6",
   "minimum_system_version": "15.0",
-  "download_url": "https://github.com/elijah7x/turna/releases/download/v0.2.1/Turna-0.2.1-5.dmg",
-  "sha256": "0457dc81dd41b3d0ab597896bdc1850720018572958ff84b5235a5aaf60e450d",
-  "size": 2550655,
-  "notes": "## English\n\n### Bug fixes\n\n- Antigravity accounts that downgrade to the Free plan keep refreshing quota normally and update their plan badge to Free instead of getting stuck behind a false account verification prompt.\n- Clicking Open Verification on a Google verification prompt now targets the matching account in browsers signed in to multiple Google accounts, and manual refresh immediately re-checks verification status without waiting out the background cooldown.\n\n## 简体中文\n\n### 问题修复\n\n- Antigravity 账号降级为 Free 方案后可继续正常刷新配额并将徽标更新为 Free，不再误陷账号验证提示。\n- 多 Google 账号登录的浏览器中点击「打开验证」会直接定位到对应账号，完成验证后点击手动刷新即可立即重查恢复，无需等待后台冷却结束。\n",
-  "published_at": "2026-12-12T15:54:58Z"
+  "download_url": "https://github.com/elijah7x/turna/releases/download/v0.2.2/Turna-0.2.2-6.dmg",
+  "sha256": "fe5aba57c58bc19911f23d7be6bb217d603da823540049f73d076a8aadc85062",
+  "size": 2549940,
+  "notes": "## English\n\n### Refinements\n\n- Auto-switch is now controlled directly by each provider's own switch across Claude, Codex, and Antigravity, without a separate Global Auto-Switch setting in General that could silently pause active provider rules.\n\n### Bug fixes\n\n- Background quota refreshes now follow system-wide keyboard and mouse activity instead of only clicks inside Turna, preventing long uninterrupted coding sessions from throttling polling and missing automatic account switches.\n\n## 简体中文\n\n### 优化改进\n\n- 自动切号回归由 Claude、Codex 与 Antigravity 各自的开关独立控制，不再额外设置容易遮蔽单服务商开关状态的「全局自动切号」总开关。\n\n### 问题修复\n\n- 后台轮询改为依据系统级键鼠活跃状态判定空闲，在代码工具中长时间专注工作、未点击 Turna 界面时不再误降轮询频率或跳过备用账号刷新。\n",
+  "published_at": "2026-12-14T04:57:20Z"
 }
