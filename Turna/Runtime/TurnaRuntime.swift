@@ -1036,6 +1036,10 @@ public final class TurnaRuntime {
         }
     }
 
+    public func canAuthorizeAntigravityViaLocalCLI() async -> Bool {
+        await antigravityAdapter.canAuthorizeViaLocalAgyCLI()
+    }
+
     public func saveAntigravityOAuthClientConfig(
         channel: AntigravityOAuthClientKey,
         clientID: String,
@@ -1426,8 +1430,12 @@ public final class TurnaRuntime {
 
     public func syncLiveAccount(for provider: ProviderID) async throws -> AccountProfile? {
         let now = Date()
-        guard let candidate = try await scanSingleLiveCandidate(for: provider, now: now) else {
+        guard var candidate = try await scanSingleLiveCandidate(for: provider, now: now) else {
             return nil
+        }
+
+        if provider == .antigravity {
+            candidate = await enrichAntigravityLiveCandidateIfNeeded(candidate)
         }
 
         let upserted = try await mergeAndPersistImportedAccount(
@@ -1437,6 +1445,98 @@ public final class TurnaRuntime {
         )
         triggerManualRefresh(providers: [provider])
         return upserted
+    }
+
+    func enrichAntigravityLiveCandidateIfNeeded(
+        _ candidate: DiscoveredImportCandidate
+    ) async -> DiscoveredImportCandidate {
+        guard candidate.profile.provider == .antigravity else {
+            return candidate
+        }
+        let missingEmail = candidate.profile.email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+        let missingProviderAccountID = candidate.profile.providerAccountID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+        guard (missingEmail || missingProviderAccountID),
+              case let .antigravity(creds)? = candidate.credentials,
+              !creds.accessToken.isEmpty,
+              let userInfo = try? await antigravityAdapter.fetchUserInfo(accessToken: creds.accessToken)
+        else {
+            return candidate
+        }
+
+        let fetchedEmail = userInfo.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fetchedAccountID = userInfo.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fetchedName = userInfo.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var enrichedProfile = candidate.profile
+        let previousAccountID = Self.trimmedNonEmpty(enrichedProfile.providerAccountID)
+        let previousLabel = enrichedProfile.label.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if missingEmail, !fetchedEmail.isEmpty {
+            enrichedProfile.email = fetchedEmail
+        }
+        if missingProviderAccountID, !fetchedAccountID.isEmpty {
+            enrichedProfile.providerAccountID = fetchedAccountID
+        }
+
+        let isDefaultLabel = previousLabel.isEmpty
+            || previousLabel == enrichedProfile.id.rawValue
+            || previousLabel.hasPrefix("antigravity-live-")
+            || (previousAccountID != nil && previousLabel == previousAccountID)
+        if isDefaultLabel {
+            if let fetchedName, !fetchedName.isEmpty {
+                enrichedProfile.label = fetchedName
+            } else if let resolvedEmail = Self.trimmedNonEmpty(enrichedProfile.email) {
+                enrichedProfile.label = resolvedEmail
+            } else if !fetchedAccountID.isEmpty {
+                enrichedProfile.label = fetchedAccountID
+            }
+        }
+
+        if missingEmail && missingProviderAccountID,
+           (!fetchedEmail.isEmpty || !fetchedAccountID.isEmpty)
+        {
+            let freshID = AccountID("antigravity-\(UUID().uuidString.lowercased())")
+            enrichedProfile = AccountProfile(
+                id: freshID,
+                provider: enrichedProfile.provider,
+                label: enrichedProfile.label,
+                email: enrichedProfile.email,
+                plan: enrichedProfile.plan,
+                isEnabled: enrichedProfile.isEnabled,
+                quarantinedUntil: enrichedProfile.quarantinedUntil,
+                providerAccountID: enrichedProfile.providerAccountID,
+                organizationID: enrichedProfile.organizationID,
+                organizationName: enrichedProfile.organizationName,
+                organizationRole: enrichedProfile.organizationRole,
+                workspaceRole: enrichedProfile.workspaceRole,
+                subscriptionTier: enrichedProfile.subscriptionTier,
+                rawTier: enrichedProfile.rawTier,
+                oauthClientKey: enrichedProfile.oauthClientKey,
+                credentialSlotID: nil,
+                health: enrichedProfile.health,
+                quarantine: enrichedProfile.quarantine,
+                priority: enrichedProfile.priority,
+                autoSwitchEligible: enrichedProfile.autoSwitchEligible,
+                importSource: enrichedProfile.importSource,
+                tokenExpiresAt: enrichedProfile.tokenExpiresAt,
+                lastRefreshedAt: enrichedProfile.lastRefreshedAt,
+                lastSwitchedOutAt: enrichedProfile.lastSwitchedOutAt,
+                deviceProfile: enrichedProfile.deviceProfile,
+                cloudCompanionProjectID: enrichedProfile.cloudCompanionProjectID,
+                profileFetchedAt: enrichedProfile.profileFetchedAt,
+                createdAt: enrichedProfile.createdAt,
+                updatedAt: enrichedProfile.updatedAt,
+                providerUserID: enrichedProfile.providerUserID
+            )
+        }
+
+        return DiscoveredImportCandidate(
+            profile: enrichedProfile,
+            credentials: candidate.credentials,
+            sourceName: candidate.sourceName,
+            isCurrentlyActiveInSource: candidate.isCurrentlyActiveInSource,
+            attentionMessage: candidate.attentionMessage
+        )
     }
 
     public func syncLiveAccount(provider: ProviderID) async throws -> AccountProfile {
@@ -1453,7 +1553,8 @@ public final class TurnaRuntime {
         label: String?,
         antigravityClientKey: AntigravityOAuthClientKey?,
         reauthorizingAccountID: AccountID? = nil,
-        openURL: @escaping @MainActor (URL) -> Void
+        openURL: @escaping @MainActor (URL) -> Void,
+        onObservedBrowserURL: (@MainActor (URL) -> Void)? = nil
     ) async throws -> AccountProfile {
         if let reauthorizingAccountID {
             return try await performInteractiveReauthorization(
@@ -1461,14 +1562,16 @@ public final class TurnaRuntime {
                 expectedProvider: provider,
                 preferredLabel: label,
                 antigravityClientKey: antigravityClientKey,
-                openURL: openURL
+                openURL: openURL,
+                onObservedBrowserURL: onObservedBrowserURL
             )
         }
         var created = try await startOAuthLogin(
             for: provider,
             antigravityClientKey: antigravityClientKey,
             reauthorizingAccountID: nil,
-            openURL: openURL
+            openURL: openURL,
+            onObservedBrowserURL: onObservedBrowserURL
         )
         if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
             renameAccount(id: created.id, newLabel: label)
@@ -1481,14 +1584,16 @@ public final class TurnaRuntime {
         accountID: AccountID,
         preferredLabel: String? = nil,
         antigravityClientKey: AntigravityOAuthClientKey? = nil,
-        openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
+        openURL: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+        onObservedBrowserURL: (@MainActor (URL) -> Void)? = nil
     ) async throws -> AccountProfile {
         try await performInteractiveReauthorization(
             accountID: accountID,
             expectedProvider: nil,
             preferredLabel: preferredLabel,
             antigravityClientKey: antigravityClientKey,
-            openURL: openURL
+            openURL: openURL,
+            onObservedBrowserURL: onObservedBrowserURL
         )
     }
 
@@ -1549,7 +1654,8 @@ public final class TurnaRuntime {
         for provider: ProviderID,
         antigravityClientKey: AntigravityOAuthClientKey? = nil,
         reauthorizingAccountID: AccountID? = nil,
-        openURL: @escaping @MainActor (URL) -> Void
+        openURL: @escaping @MainActor (URL) -> Void,
+        onObservedBrowserURL: (@MainActor (URL) -> Void)? = nil
     ) async throws -> AccountProfile {
         if let reauthorizingAccountID {
             return try await performInteractiveReauthorization(
@@ -1557,7 +1663,8 @@ public final class TurnaRuntime {
                 expectedProvider: provider,
                 preferredLabel: nil,
                 antigravityClientKey: antigravityClientKey,
-                openURL: openURL
+                openURL: openURL,
+                onObservedBrowserURL: onObservedBrowserURL
             )
         }
 
@@ -1570,7 +1677,8 @@ public final class TurnaRuntime {
             for: provider,
             antigravityClientKey: antigravityClientKey,
             now: now,
-            openURL: openURL
+            openURL: openURL,
+            onObservedBrowserURL: onObservedBrowserURL
         )
 
         var profile = auth.profile
@@ -1597,7 +1705,8 @@ public final class TurnaRuntime {
         for provider: ProviderID,
         antigravityClientKey: AntigravityOAuthClientKey?,
         now: Date,
-        openURL: @escaping @MainActor (URL) -> Void
+        openURL: @escaping @MainActor (URL) -> Void,
+        onObservedBrowserURL: (@MainActor (URL) -> Void)? = nil
     ) async throws -> (profile: AccountProfile, credentials: AccountCredentials, sourceName: String) {
         switch provider {
         case .claude:
@@ -1636,14 +1745,26 @@ public final class TurnaRuntime {
 
         case .antigravity:
             let resolvedClientKey = antigravityClientKey ?? .enterprise
+            let observedURLHandler: (@Sendable (URL) async -> Void)?
+            if let onObservedBrowserURL {
+                observedURLHandler = { url in
+                    await MainActor.run {
+                        onObservedBrowserURL(url)
+                    }
+                }
+            } else {
+                observedURLHandler = nil
+            }
             let authResult = try await antigravityAdapter.authorizeAccountInteractive(
                 clientKey: resolvedClientKey,
-                timeoutSeconds: 300
-            ) { authURL in
-                await MainActor.run {
-                    openURL(authURL)
-                }
-            }
+                timeoutSeconds: 300,
+                onAuthorizationURL: { authURL in
+                    await MainActor.run {
+                        openURL(authURL)
+                    }
+                },
+                onObservedBrowserURL: observedURLHandler
+            )
 
             let trimmedName = authResult.userInfo.name?.trimmingCharacters(in: .whitespacesAndNewlines)
             let label = (trimmedName?.isEmpty == false) ? trimmedName! : authResult.userInfo.email
@@ -1653,7 +1774,7 @@ public final class TurnaRuntime {
                 provider: .antigravity,
                 label: label,
                 email: authResult.userInfo.email,
-                providerAccountID: authResult.userInfo.id,
+                providerAccountID: Self.trimmedNonEmpty(authResult.userInfo.id),
                 oauthClientKey: authResult.clientKey,
                 health: .ready,
                 importSource: .manual,
@@ -1676,7 +1797,8 @@ public final class TurnaRuntime {
         expectedProvider: ProviderID?,
         preferredLabel: String?,
         antigravityClientKey: AntigravityOAuthClientKey?,
-        openURL: @escaping @MainActor (URL) -> Void
+        openURL: @escaping @MainActor (URL) -> Void,
+        onObservedBrowserURL: (@MainActor (URL) -> Void)? = nil
     ) async throws -> AccountProfile {
         await persistenceTask?.value
 
@@ -1708,7 +1830,8 @@ public final class TurnaRuntime {
             for: provider,
             antigravityClientKey: resolvedClientKey,
             now: authStartedAt,
-            openURL: openURL
+            openURL: openURL,
+            onObservedBrowserURL: onObservedBrowserURL
         )
         let completedAt = Date()
 
@@ -4149,8 +4272,7 @@ public final class TurnaRuntime {
                 sharedKeychainBridge: sharedKeychainBridge,
                 logger: logger
             )
-            let candidates = try await importer.scanCandidates(now: now)
-            return candidates.first
+            return await importer.scanLiveCandidateOnly(now: now, preferAuthoritativeKeychain: true)
         }
     }
 
@@ -4319,6 +4441,7 @@ public final class TurnaRuntime {
 
         let targetKey = candidate.profile.deduplicationKey
         let resolvedAccount = merged.accounts.first(where: { $0.deduplicationKey == targetKey })
+            ?? merged.accounts.first(where: { LegacyImportMerger.matchesExistingAccount(candidate.profile, in: [$0]) })
             ?? merged.accounts.first(where: { $0.id == candidate.profile.id })
             ?? candidate.profile
 

@@ -71,6 +71,19 @@ public enum SubprocessError: Error, Sendable, Equatable {
 
 public protocol SubprocessRunning: Sendable {
     func run(_ request: SubprocessRequest) async throws -> SubprocessResult
+    func run(
+        _ request: SubprocessRequest,
+        onOutputChunk: (@Sendable (Data) -> Void)?
+    ) async throws -> SubprocessResult
+}
+
+public extension SubprocessRunning {
+    func run(
+        _ request: SubprocessRequest,
+        onOutputChunk: (@Sendable (Data) -> Void)?
+    ) async throws -> SubprocessResult {
+        try await run(request)
+    }
 }
 
 public final class SubprocessRunner: SubprocessRunning, Sendable {
@@ -92,6 +105,13 @@ public final class SubprocessRunner: SubprocessRunning, Sendable {
     }
 
     public func run(_ request: SubprocessRequest) async throws -> SubprocessResult {
+        try await run(request, onOutputChunk: nil)
+    }
+
+    public func run(
+        _ request: SubprocessRequest,
+        onOutputChunk: (@Sendable (Data) -> Void)?
+    ) async throws -> SubprocessResult {
         if Task.isCancelled {
             throw SubprocessError.cancelled
         }
@@ -151,7 +171,8 @@ public final class SubprocessRunner: SubprocessRunning, Sendable {
             let (data, truncated) = Self.readAll(
                 from: stdoutReadFD,
                 maxBytes: maxOutputBytes,
-                shouldAbort: { control.shouldAbortPipeWait() }
+                shouldAbort: { control.shouldAbortPipeWait() },
+                onChunk: onOutputChunk
             )
             outputBox.setStdout(data, truncated: truncated)
         }
@@ -168,7 +189,8 @@ public final class SubprocessRunner: SubprocessRunning, Sendable {
             let (data, truncated) = Self.readAll(
                 from: stderrReadFD,
                 maxBytes: maxOutputBytes,
-                shouldAbort: { control.shouldAbortPipeWait() }
+                shouldAbort: { control.shouldAbortPipeWait() },
+                onChunk: onOutputChunk
             )
             outputBox.setStderr(data, truncated: truncated)
         }
@@ -443,7 +465,8 @@ public final class SubprocessRunner: SubprocessRunning, Sendable {
     private static func readAll(
         from fd: Int32,
         maxBytes: Int,
-        shouldAbort: () -> Bool
+        shouldAbort: () -> Bool,
+        onChunk: (@Sendable (Data) -> Void)? = nil
     ) -> (Data, Bool) {
         var captured = Data()
         if maxBytes > 0 {
@@ -460,6 +483,15 @@ public final class SubprocessRunner: SubprocessRunning, Sendable {
             }
 
             if bytesRead > 0 {
+                if let onChunk {
+                    let chunk = buffer.withUnsafeBufferPointer { ptr -> Data in
+                        guard let base = ptr.baseAddress else { return Data() }
+                        return Data(bytes: base, count: bytesRead)
+                    }
+                    if !chunk.isEmpty {
+                        onChunk(chunk)
+                    }
+                }
                 if captured.count < maxBytes {
                     let remaining = maxBytes - captured.count
                     let bytesToCopy = min(bytesRead, remaining)

@@ -462,6 +462,12 @@ private struct AddOrReauthorizeAccountSheet: View {
             || viewModel.configuredAntigravityOAuthChannels.contains(antigravityClientKey)
     }
 
+    private var canUseBrowserSignInForSelectedChannel: Bool {
+        provider != .antigravity
+            || hasConfiguredOAuthForSelectedChannel
+            || (antigravityClientKey == .enterprise && viewModel.isAntigravityCLILoginAvailable)
+    }
+
     private var canSaveOAuthConfig: Bool {
         !oauthClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !oauthClientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -494,12 +500,20 @@ private struct AddOrReauthorizeAccountSheet: View {
                 TurnaCalmBanner(severity: .critical, text: errorMessage)
             }
 
-            if provider == .antigravity && !hasConfiguredOAuthForSelectedChannel {
+            if provider == .antigravity && !canUseBrowserSignInForSelectedChannel {
                 if !viewModel.configuredAntigravityOAuthChannels.isEmpty {
                     antigravityChannelSelectorOnlyTray
                 }
 
                 antigravityCLIFirstSignInTray
+
+                antigravityOptionalOAuthDisclosureTray
+            } else if provider == .antigravity && canUseBrowserSignInForSelectedChannel && !hasConfiguredOAuthForSelectedChannel {
+                if !viewModel.configuredAntigravityOAuthChannels.isEmpty {
+                    antigravityChannelSelectorOnlyTray
+                }
+
+                primarySignInTray
 
                 antigravityOptionalOAuthDisclosureTray
             } else {
@@ -829,6 +843,17 @@ private struct AddOrReauthorizeAccountSheet: View {
                     .focused($focusedField, equals: .browserLabel)
                 }
 
+                if provider == .antigravity && !hasConfiguredOAuthForSelectedChannel && canUseBrowserSignInForSelectedChannel {
+                    Text(
+                        String(
+                            localized: "Signs in with an isolated Antigravity browser session without changing your active CLI login."
+                        )
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if isBrowserSigningIn {
                     browserWaitingBanner
                 } else {
@@ -836,7 +861,7 @@ private struct AddOrReauthorizeAccountSheet: View {
                         ModalPrimarySignInButton(
                             title: String(localized: "Sign in with Browser"),
                             systemImage: "safari",
-                            isDisabled: isAnyBusy || isOAuthWorking || !hasConfiguredOAuthForSelectedChannel,
+                            isDisabled: isAnyBusy || isOAuthWorking || !canUseBrowserSignInForSelectedChannel,
                             action: { startBrowserSignIn() }
                         )
 
@@ -1063,7 +1088,7 @@ private struct AddOrReauthorizeAccountSheet: View {
     }
 
     private func startBrowserSignIn() {
-        guard !isAnyBusy, !isOAuthWorking else { return }
+        guard !isAnyBusy, !isOAuthWorking, canUseBrowserSignInForSelectedChannel else { return }
         isBrowserSigningIn = true
         lastOpenedAuthURL = nil
         errorMessage = nil
@@ -1082,13 +1107,16 @@ private struct AddOrReauthorizeAccountSheet: View {
                 case let .reauthorize(existingAccount):
                     let trimmedLabel = accountLabel.trimmingCharacters(in: .whitespacesAndNewlines)
                     let resolvedLabel = trimmedLabel.isEmpty ? nil : trimmedLabel
-                    _ = try await viewModel.runtime.reauthorizeAccountInteractively(
+                    _ = try await viewModel.reauthorizeAccountInteractively(
                         accountID: existingAccount.id,
                         preferredLabel: resolvedLabel,
                         antigravityClientKey: resolvedClientKey,
-                        openURL: { url in
-                            lastOpenedAuthURL = url
-                            NSWorkspace.shared.open(url)
+                        openURL: { authURL in
+                            lastOpenedAuthURL = authURL
+                            NSWorkspace.shared.open(authURL)
+                        },
+                        onObservedBrowserURL: { authURL in
+                            lastOpenedAuthURL = authURL
                         }
                     )
                 case .addNew:
@@ -1096,9 +1124,12 @@ private struct AddOrReauthorizeAccountSheet: View {
                         provider: provider,
                         label: accountLabel,
                         antigravityClientKey: resolvedClientKey,
-                        openURL: { url in
-                            lastOpenedAuthURL = url
-                            NSWorkspace.shared.open(url)
+                        openURL: { authURL in
+                            lastOpenedAuthURL = authURL
+                            NSWorkspace.shared.open(authURL)
+                        },
+                        onObservedBrowserURL: { authURL in
+                            lastOpenedAuthURL = authURL
                         }
                     )
                 }

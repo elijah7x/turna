@@ -723,12 +723,11 @@ public enum LegacyImportMerger: Sendable {
         for candidate: AccountProfile,
         in accounts: [AccountProfile]
     ) -> Int? {
-        guard let candidateAccountID = normalizedIdentifier(candidate.providerAccountID) else {
-            return nil
-        }
-
         switch candidate.provider {
         case .claude:
+            guard let candidateAccountID = normalizedIdentifier(candidate.providerAccountID) else {
+                return nil
+            }
             let candidateOrgID = normalizedIdentifier(candidate.organizationID)
             for (index, existing) in accounts.enumerated() where existing.provider == .claude {
                 guard normalizedIdentifier(existing.providerAccountID) == candidateAccountID else {
@@ -744,6 +743,9 @@ public enum LegacyImportMerger: Sendable {
             return nil
 
         case .codex:
+            guard let candidateAccountID = normalizedIdentifier(candidate.providerAccountID) else {
+                return nil
+            }
             let normalizedCandidateAccountID = candidateAccountID.lowercased()
             let candidateUserID = normalizedIdentifier(candidate.providerUserID)?.lowercased()
             let candidateEmail = normalizedIdentifier(candidate.email)?.lowercased()
@@ -781,6 +783,21 @@ public enum LegacyImportMerger: Sendable {
             return nil
 
         case .antigravity:
+            guard let candidateEmail = normalizedIdentifier(candidate.email)?.lowercased() else {
+                return nil
+            }
+            let candidateAccountID = normalizedIdentifier(candidate.providerAccountID)
+            for (index, existing) in accounts.enumerated() where existing.provider == .antigravity {
+                guard normalizedIdentifier(existing.email)?.lowercased() == candidateEmail else {
+                    continue
+                }
+                let existingAccountID = normalizedIdentifier(existing.providerAccountID)
+                // Reconcile by verified email when at least one side lacks a Google sub;
+                // never merge two distinct non-nil Google sub IDs.
+                if existingAccountID == nil || candidateAccountID == nil {
+                    return index
+                }
+            }
             return nil
         }
     }

@@ -756,6 +756,13 @@ Antigravity 生态存在两套彼此独立的 Google OAuth Client 通道：
 > 3. 刷新执行前，Adapter 必须按该账号记录的 `oauthClientKey` 精确加载对应的 Client 配置（从本机安全配置/Keychain 或授权通道配置注入，绝不把私有 `client_secret` 硬编码进文档或仓库明文）。
 > 4. 若刷新返回 `unauthorized_client`，视为 `oauth_client_mismatch` 隔离错误（写入 `quarantine.reasonCode = "oauth_client_mismatch"`），**绝不自动遍历另一个 client 重试覆盖原绑定**，避免污染通道或触发异常风控。
 
+#### 4.1.3 隔离 `agy` CLI 浏览器登录与后台刷新（`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`）
+
+当未配置自定义 Google OAuth Client 时，Turna 可直接复用本机 `agy` CLI 执行交互式浏览器登录与后台临期刷新，并强制在隔离环境中设置 **`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`** 与临时隔离 `HOME`（及 `XDG_CONFIG_HOME`）：
+
+- **隔离 `agy login` 交互式浏览器登录**：在临时 `0700` 隔离 `HOME` 下运行 `agy login` 并注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`，使 `agy` 将新登录凭据仅落盘于隔离目录的文件 token 存储，而不访问 macOS Keychain（彻底杜绝隔离 `HOME` 下因找不到用户钥匙串而触发的 macOS Keychain 缺失弹窗），且全程**完全不触碰**宿主全局 `~/.gemini/*` 与 Keychain `gemini/antigravity`；登录完成后读取隔离凭据（必要时调用 `userinfo` 补齐邮箱与 `sub`）入库，并立即覆写擦除临时目录。
+- **隔离 `agy models` 后台刷新**：后台无 OAuth Client 的临期刷新回退同样在临时 `0700` 隔离 `HOME` 中注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 运行 `agy models`，既避免触发 macOS Keychain 缺失钥匙串弹窗，又确保正在使用的全局 `~/.gemini/*` 与 Keychain `gemini/antigravity` 不被后台刷新污染。
+
 ---
 
 ### 4.2 Cloud Code 三段查额接口与降级链
@@ -960,7 +967,12 @@ Antigravity 账号的额度按模型归属拆分为 **1P Gemini 池（`QuotaPool
 |---|---|---|---|
 | **Antigravity Tools 索引** | `~/.antigravity_tools/accounts.json` | 账号列表、邮箱、UUID 索引、当前活跃标记、备注标签 | 代理路由配置、端口设置、反代开关 |
 | **Antigravity Tools 单账号** | `~/.antigravity_tools/accounts/<ACCOUNT_UUID>.json` | `email`、`access_token`、`refresh_token`、`expires_at`、**`oauth_client_key`**（`antigravity_enterprise` / `antigravity_gcp`）、**`device_profile`**（全部 5 个指纹字段）、`project_id`、`tier` | 本地反代统计、代理权重/黑名单、网关密钥 |
-| **本机当前 `agy` 登录态** | 优先磁盘文件（`~/.gemini/antigravity-cli/antigravity-oauth-token`、`~/.gemini/antigravity/antigravity-oauth-token`、`~/.gemini/jetski-standalone-oauth-token`、`~/.gemini/oauth_creds.json`、`~/.gemini/google_accounts.json`、`~/Library/Application Support/antigravity/User/globalStorage/storage.json`）；仅当磁盘零有效 token 时只读回退 Keychain `svce='gemini', acct='antigravity'` | 当前活跃邮箱、最新 OAuth 凭据、对应当前 5 个 `device_profile` 字段（并推断或绑定其 `oauth_client_key`） | — |
+| **本机当前 `agy` 登录态** | **显式同步当前 CLI 登录（`scanLiveCandidateOnly(preferAuthoritativeKeychain: true)`）**：先依据 `agy` 统一会话标记文件（`~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session`）判定活跃槽位，优先权威读取对应 Keychain 槽位（`gemini/antigravity-unified` 或 `gemini/antigravity`）与对应 `agy` 磁盘令牌（`antigravity-oauth-token-unified` / `antigravity-oauth-token` / `jetski-standalone-oauth-token`），不回退到可能残留的 Gemini CLI `~/.gemini/oauth_creds.json`，也不将未验证的 `google_accounts.json` 邮箱赋给无内嵌身份的令牌；**被动/旧工具批量扫描**：仍保持磁盘文件优先（活跃 `agy` 令牌、`jetski-standalone-oauth-token`、`oauth_creds.json`、`~/.gemini/antigravity/antigravity-oauth-token`、`google_accounts.json`、`storage.json`），仅当磁盘零有效 token 时回退 Keychain | 当前活跃邮箱、最新 OAuth 凭据、对应当前 5 个 `device_profile` 字段（并推断或绑定其 `oauth_client_key`） | — |
+
+**显式同步当前 CLI 登录的权威性规则**：
+- 当用户在终端执行 `agy logout` 并重新登录新账号时，`agy` 仅更新当前活跃槽位的 macOS Keychain（`gemini/antigravity-unified` 或 `gemini/antigravity`）与 `antigravity-cli` 令牌文件，不改动 Gemini CLI 遗留文件 `~/.gemini/google_accounts.json` 与 `~/.gemini/oauth_creds.json`；
+- 因此在用户主动点击「同步当前 CLI 登录」时，Turna 仅接受 `agy` 自身令牌源（若 `agy` 已登出则直接返回空而非误认 Gemini CLI 凭据），并按 `antigravity-oauth-token-unified-session` 判定活跃槽位；若权威凭据未内嵌邮箱或 Google `sub`，先保持身份为空待 `access_token` 调用 Google `userinfo` 验证后再补齐 `email`、`providerAccountID` 与默认标签；入库去重在任一方缺少 `providerAccountID` 时按已验证 `email` 与既有账号对齐合并，不产生重复账号。
+- 后台静默观测、活跃刷新同步与切号前保存仍严格维持 4.3.1 的磁盘优先策略，避免后台触发 macOS Keychain 弹窗。
 
 **导入去重与完整性校验**：
 - 按 Google `sub`（若已解析）或标准化小写 `email` 去重合并；

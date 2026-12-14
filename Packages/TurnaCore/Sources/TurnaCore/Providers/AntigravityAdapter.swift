@@ -88,6 +88,18 @@ public struct AntigravityEnvironment: Sendable, Equatable {
         ).map(\.standardizedFileURL)
     }
 
+    /// Unified-auth file-backed `agy` token path (`<agyOAuthTokenURL>-unified`), used when
+    /// `agy`'s slotted token storage has an active unified session.
+    public var agyUnifiedOAuthTokenURL: URL {
+        URL(fileURLWithPath: agyOAuthTokenURL.path + "-unified", isDirectory: false).standardizedFileURL
+    }
+
+    /// Session flag file (`<agyOAuthTokenURL>-unified-session`) created by `agy` when its active
+    /// credential slot is `gemini/antigravity-unified` / `antigravity-oauth-token-unified`.
+    public var agyUnifiedSessionFlagURL: URL {
+        URL(fileURLWithPath: agyOAuthTokenURL.path + "-unified-session", isDirectory: false).standardizedFileURL
+    }
+
     public static func live(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> AntigravityEnvironment {
@@ -741,6 +753,8 @@ public struct AntigravityUserInfo: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public typealias AntigravityOAuthUserInfo = AntigravityUserInfo
+
 public struct AntigravityOAuthAuthorizationResult: Equatable, Sendable {
     public let clientKey: AntigravityOAuthClientKey
     public let credentials: AntigravityOAuthCredentials
@@ -1201,6 +1215,130 @@ private final class EphemeralLoopbackListener: @unchecked Sendable {
     }
 }
 
+private final class ObservedGoogleAuthURLBuffer: @unchecked Sendable {
+    private static let maxBufferBytes = 16_384
+    private let lock = NSLock()
+    private var buffer = Data()
+    private var emittedURL: URL?
+    private var dispatchTask: Task<Void, Never>?
+
+    func append(
+        _ chunk: Data,
+        onObservedBrowserURL: (@Sendable (URL) async -> Void)?
+    ) {
+        guard !chunk.isEmpty else { return }
+        lock.withLock {
+            guard emittedURL == nil else { return }
+            if buffer.count < Self.maxBufferBytes {
+                let remaining = Self.maxBufferBytes - buffer.count
+                buffer.append(chunk.prefix(remaining))
+            }
+            let text = String(decoding: buffer, as: UTF8.self)
+            let requireTerminator = buffer.count < Self.maxBufferBytes
+            guard let extracted = Self.extractGoogleAccountsURL(
+                from: text,
+                requireTerminator: requireTerminator
+            ) else {
+                return
+            }
+            emittedURL = extracted
+            if let onObservedBrowserURL {
+                dispatchTask = Task {
+                    await onObservedBrowserURL(extracted)
+                }
+            }
+        }
+    }
+
+    func appendFallbackOutputsIfEmpty(stdout: Data, stderr: Data) {
+        lock.withLock {
+            guard emittedURL == nil, buffer.isEmpty else { return }
+            if !stdout.isEmpty && buffer.count < Self.maxBufferBytes {
+                buffer.append(stdout.prefix(Self.maxBufferBytes - buffer.count))
+            }
+            if !stderr.isEmpty && buffer.count < Self.maxBufferBytes {
+                if !buffer.isEmpty && buffer.count < Self.maxBufferBytes {
+                    buffer.append(0x0A)
+                }
+                if buffer.count < Self.maxBufferBytes {
+                    buffer.append(stderr.prefix(Self.maxBufferBytes - buffer.count))
+                }
+            }
+        }
+    }
+
+    func flushPendingIfNeeded(
+        onObservedBrowserURL: (@Sendable (URL) async -> Void)?
+    ) async {
+        let pendingURL: URL? = lock.withLock {
+            guard emittedURL == nil, !buffer.isEmpty else { return nil }
+            let text = String(decoding: buffer, as: UTF8.self)
+            guard let extracted = Self.extractGoogleAccountsURL(
+                from: text,
+                requireTerminator: false
+            ) else {
+                return nil
+            }
+            emittedURL = extracted
+            return extracted
+        }
+        if let pendingURL, let onObservedBrowserURL {
+            await onObservedBrowserURL(pendingURL)
+            return
+        }
+        let existingTask = lock.withLock { dispatchTask }
+        await existingTask?.value
+    }
+
+    func cancelAndWait() async {
+        let existingTask = lock.withLock { dispatchTask }
+        existingTask?.cancel()
+        await existingTask?.value
+    }
+
+    static func extractGoogleAccountsURL(from text: String, requireTerminator: Bool) -> URL? {
+        let prefix = "https://accounts.google.com/"
+        guard let startRange = text.range(of: prefix) else {
+            return nil
+        }
+
+        var endIndex = startRange.lowerBound
+        var sawTerminator = false
+        while endIndex < text.endIndex {
+            let ch = text[endIndex]
+            let isStopChar = ch.isWhitespace
+                || ch == "\""
+                || ch == "'"
+                || ch == "<"
+                || ch == ">"
+                || ch == "`"
+                || ch.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+            if isStopChar {
+                sawTerminator = true
+                break
+            }
+            endIndex = text.index(after: endIndex)
+        }
+
+        if requireTerminator && !sawTerminator {
+            return nil
+        }
+
+        let trailingPunctuation = CharacterSet(charactersIn: ".,;:!?)]}\"'<>`")
+        let rawCandidate = String(text[startRange.lowerBound..<endIndex])
+        let cleaned = rawCandidate.trimmingCharacters(in: trailingPunctuation)
+        guard cleaned.hasPrefix(prefix),
+              cleaned.count > prefix.count,
+              let url = URL(string: cleaned),
+              url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "accounts.google.com"
+        else {
+            return nil
+        }
+        return url
+    }
+}
+
 // MARK: - Running Process Inspection (Strictly Read-Only)
 
 public struct RunningAgyProcess: Equatable, Hashable, Sendable {
@@ -1379,6 +1517,30 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         )
     }
 
+    private static let activeStagingLock = NSLock()
+    private static nonisolated(unsafe) var activeStagingDirectoryPaths: Set<String> = []
+
+    private static func registerActiveStagingDirectory(_ dirURL: URL) {
+        let normalized = dirURL.standardizedFileURL.path
+        activeStagingLock.withLock {
+            _ = activeStagingDirectoryPaths.insert(normalized)
+        }
+    }
+
+    private static func unregisterActiveStagingDirectory(_ dirURL: URL) {
+        let normalized = dirURL.standardizedFileURL.path
+        activeStagingLock.withLock {
+            _ = activeStagingDirectoryPaths.remove(normalized)
+        }
+    }
+
+    private static func isActiveStagingDirectory(_ dirURL: URL) -> Bool {
+        let normalized = dirURL.standardizedFileURL.path
+        return activeStagingLock.withLock {
+            activeStagingDirectoryPaths.contains(normalized)
+        }
+    }
+
     private static var agyRefreshProbesRootURL: URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("turna-agy-refresh-probes", isDirectory: true)
@@ -1396,9 +1558,22 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         ) {
-            for entryURL in entries where isDirectoryOlderThan(entryURL, olderThanSeconds: olderThanSeconds, wallClockNow: wallClockNow) {
-                securelyPurgeRefreshStagingDirectory(entryURL)
-                sweptCount += 1
+            for entryURL in entries {
+                if isActiveStagingDirectory(entryURL) {
+                    continue
+                }
+                let effectiveThreshold: TimeInterval
+                if olderThanSeconds <= 0 {
+                    effectiveThreshold = olderThanSeconds
+                } else if entryURL.lastPathComponent.hasPrefix("turna-agy-login-") {
+                    effectiveThreshold = max(olderThanSeconds, 600)
+                } else {
+                    effectiveThreshold = olderThanSeconds
+                }
+                if isDirectoryOlderThan(entryURL, olderThanSeconds: effectiveThreshold, wallClockNow: wallClockNow) {
+                    securelyPurgeRefreshStagingDirectory(entryURL)
+                    sweptCount += 1
+                }
             }
         }
 
@@ -1410,6 +1585,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             for entryURL in tempEntries
                 where entryURL.lastPathComponent != probesRoot.lastPathComponent
                 && entryURL.lastPathComponent.hasPrefix("turna-agy-refresh-")
+                && !isActiveStagingDirectory(entryURL)
                 && isDirectoryOlderThan(entryURL, olderThanSeconds: olderThanSeconds, wallClockNow: wallClockNow)
             {
                 securelyPurgeRefreshStagingDirectory(entryURL)
@@ -1527,19 +1703,287 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         AntigravityOAuthHelper(httpTransport: httpTransport, clock: clock)
     }
 
+    public func canAuthorizeViaLocalAgyCLI() -> Bool {
+        Self.locateAgyExecutable(homeDirectory: environment.homeDirectory) != nil
+    }
+
+    public func fetchUserInfo(accessToken: String) async throws -> AntigravityOAuthUserInfo {
+        try await makeOAuthHelper().fetchUserInfo(accessToken: accessToken)
+    }
+
     public func authorizeAccountInteractive(
         clientKey: AntigravityOAuthClientKey,
         timeoutSeconds: TimeInterval = 300,
-        onAuthorizationURL: @Sendable (URL) async throws -> Void
+        onAuthorizationURL: @Sendable (URL) async throws -> Void,
+        onObservedBrowserURL: (@Sendable (URL) async -> Void)? = nil
     ) async throws -> AntigravityOAuthAuthorizationResult {
-        guard let config = try await oauthClientProvider.clientConfig(for: clientKey) else {
-            throw AntigravityOAuthError.missingClientConfig(clientKey)
+        if let config = try await oauthClientProvider.clientConfig(for: clientKey) {
+            let helper = makeOAuthHelper()
+            return try await helper.authorizeInteractive(
+                clientConfig: config,
+                timeoutSeconds: timeoutSeconds,
+                onAuthorizationURL: onAuthorizationURL
+            )
         }
-        let helper = makeOAuthHelper()
-        return try await helper.authorizeInteractive(
-            clientConfig: config,
-            timeoutSeconds: timeoutSeconds,
-            onAuthorizationURL: onAuthorizationURL
+        if clientKey == .enterprise,
+           let agyPath = Self.locateAgyExecutable(homeDirectory: environment.homeDirectory)
+        {
+            return try await authorizeViaLocalAgyCLI(
+                agyPath: agyPath,
+                timeoutSeconds: timeoutSeconds,
+                onObservedBrowserURL: onObservedBrowserURL
+            )
+        }
+        throw AntigravityOAuthError.missingClientConfig(clientKey)
+    }
+
+    private func authorizeViaLocalAgyCLI(
+        agyPath: String,
+        timeoutSeconds: TimeInterval,
+        onObservedBrowserURL: (@Sendable (URL) async -> Void)?
+    ) async throws -> AntigravityOAuthAuthorizationResult {
+        _ = Self.sweepOrphanRefreshDirectoriesSync(
+            olderThanSeconds: 60,
+            wallClockNow: Date()
+        )
+
+        let fm = FileManager.default
+        var probesRoot = Self.agyRefreshProbesRootURL
+        let tempHome = probesRoot
+            .appendingPathComponent("turna-agy-login-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let tempConfigDir = tempHome.appendingPathComponent(".config", isDirectory: true)
+        Self.registerActiveStagingDirectory(tempHome)
+        defer {
+            Self.securelyPurgeRefreshStagingDirectory(tempHome)
+            Self.unregisterActiveStagingDirectory(tempHome)
+        }
+
+        do {
+            try fm.createDirectory(
+                at: probesRoot,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            _ = Darwin.chmod(probesRoot.path, mode_t(0o700))
+            var excludedValues = URLResourceValues()
+            excludedValues.isExcludedFromBackup = true
+            try? probesRoot.setResourceValues(excludedValues)
+
+            try fm.createDirectory(
+                at: tempHome,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            _ = Darwin.chmod(tempHome.path, mode_t(0o700))
+
+            try fm.createDirectory(
+                at: tempConfigDir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            _ = Darwin.chmod(tempConfigDir.path, mode_t(0o700))
+        } catch {
+            throw AntigravityOAuthError.tokenExchangeFailed(
+                statusCode: -1,
+                errorCode: "agy_login_staging_failed",
+                message: "Failed to prepare isolated staging directory for agy login: \(LogRedactor.redact(error.localizedDescription))"
+            )
+        }
+
+        let inheritedEnvKeys = [
+            "PATH",
+            "TMPDIR",
+            "USER",
+            "LANG",
+            "SSL_CERT_FILE",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+        ]
+        let hostEnv = ProcessInfo.processInfo.environment
+        var subprocessEnv: [String: String] = [:]
+        for key in inheritedEnvKeys {
+            if let value = hostEnv[key], !value.isEmpty {
+                subprocessEnv[key] = value
+            }
+        }
+        subprocessEnv["HOME"] = tempHome.path
+        subprocessEnv["XDG_CONFIG_HOME"] = tempConfigDir.path
+        subprocessEnv["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+
+        let urlObserver = ObservedGoogleAuthURLBuffer()
+        let request = SubprocessRequest(
+            executablePath: agyPath,
+            arguments: ["login"],
+            environment: subprocessEnv,
+            workingDirectoryPath: tempHome.path,
+            timeoutSeconds: timeoutSeconds
+        )
+
+        let result: SubprocessResult
+        do {
+            result = try await subprocessRunner.run(request) { chunk in
+                urlObserver.append(chunk, onObservedBrowserURL: onObservedBrowserURL)
+            }
+        } catch is CancellationError {
+            await urlObserver.cancelAndWait()
+            throw CancellationError()
+        } catch SubprocessError.cancelled {
+            await urlObserver.cancelAndWait()
+            throw CancellationError()
+        } catch {
+            await urlObserver.cancelAndWait()
+            throw AntigravityOAuthError.tokenExchangeFailed(
+                statusCode: -1,
+                errorCode: "agy_login_spawn_failed",
+                message: "Failed to launch isolated agy login: \(LogRedactor.redact(error.localizedDescription))"
+            )
+        }
+
+        if result.timedOut {
+            await urlObserver.cancelAndWait()
+            throw AntigravityOAuthError.loopbackTimedOut(timeoutSeconds: timeoutSeconds)
+        }
+
+        urlObserver.appendFallbackOutputsIfEmpty(stdout: result.stdout, stderr: result.stderr)
+        await urlObserver.flushPendingIfNeeded(onObservedBrowserURL: onObservedBrowserURL)
+
+        guard result.exitCode == 0 else {
+            let rawStderr = String(decoding: result.stderr, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawStdout = String(decoding: result.stdout, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawDetail = !rawStderr.isEmpty ? rawStderr : rawStdout
+            let redactedDetail = rawDetail.isEmpty
+                ? "Isolated agy login exited with status \(result.exitCode)."
+                : LogRedactor.redact(String(rawDetail.prefix(400)))
+            throw AntigravityOAuthError.tokenExchangeFailed(
+                statusCode: Int(result.exitCode),
+                errorCode: "agy_login_failed",
+                message: redactedDetail
+            )
+        }
+
+        let tempGeminiDir = tempHome.appendingPathComponent(".gemini", isDirectory: true)
+        let tempAgyCLIDir = tempGeminiDir.appendingPathComponent("antigravity-cli", isDirectory: true)
+        let tempStandardTokenURL = tempAgyCLIDir.appendingPathComponent("antigravity-oauth-token", isDirectory: false)
+        let tempUnifiedTokenURL = tempAgyCLIDir.appendingPathComponent("antigravity-oauth-token-unified", isDirectory: false)
+        let tempUnifiedFlagURL = tempAgyCLIDir.appendingPathComponent("antigravity-oauth-token-unified-session", isDirectory: false)
+        let isTempUnifiedActive = FileManager.default.fileExists(atPath: tempUnifiedFlagURL.path)
+        let tokenCandidateURLs: [URL] = (isTempUnifiedActive
+            ? [tempUnifiedTokenURL, tempStandardTokenURL]
+            : [tempStandardTokenURL, tempUnifiedTokenURL])
+            + [
+                tempGeminiDir
+                    .appendingPathComponent("jetski-standalone-oauth-token", isDirectory: false),
+                tempGeminiDir
+                    .appendingPathComponent("oauth_creds.json", isDirectory: false),
+            ]
+
+        let stagingStore = AtomicFileStore()
+        var parsedToken: (credentials: AntigravityOAuthCredentials, email: String?, sub: String?, hasConflictingEmailMetadata: Bool)?
+        for candidateURL in tokenCandidateURLs {
+            guard let data = try? stagingStore.readDataIfExists(at: candidateURL),
+                  !data.isEmpty,
+                  let parsed = AntigravityJSONHelpers.parseOAuthTokenPayloadWithIdentity(data),
+                  !parsed.hasConflictingEmailMetadata
+            else {
+                continue
+            }
+            if !parsed.credentials.accessToken.isEmpty || !parsed.credentials.refreshToken.isEmpty {
+                parsedToken = parsed
+                break
+            }
+        }
+
+        guard let parsed = parsedToken else {
+            throw AntigravityOAuthError.tokenExchangeFailed(
+                statusCode: 0,
+                errorCode: "agy_login_missing_token",
+                message: "Isolated agy login completed without writing valid OAuth credentials."
+            )
+        }
+
+        var normalizedCreds = parsed.credentials
+        normalizedCreds.oauthClientKey = AntigravityOAuthClientKey.enterprise.rawValue
+
+        let jwtClaims = AntigravityJSONHelpers.parseJWTPayloadClaims(from: normalizedCreds.idToken)
+        var resolvedEmail = parsed.email?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resolvedEmail?.isEmpty == true {
+            resolvedEmail = nil
+        }
+        if resolvedEmail == nil,
+           let jwtEmail = jwtClaims.email?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !jwtEmail.isEmpty
+        {
+            resolvedEmail = jwtEmail
+        }
+
+        var resolvedSub = (parsed.sub ?? jwtClaims.sub)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resolvedSub?.isEmpty == true {
+            resolvedSub = nil
+        }
+
+        var resolvedName = jwtClaims.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resolvedName?.isEmpty == true {
+            resolvedName = nil
+        }
+
+        var verifiedEmail: Bool?
+        let needsEmail = (resolvedEmail == nil)
+        let needsSub = (resolvedSub == nil)
+
+        if (needsEmail || needsSub) && !normalizedCreds.accessToken.isEmpty {
+            if needsEmail {
+                let fetched = try await makeOAuthHelper().fetchUserInfo(accessToken: normalizedCreds.accessToken)
+                resolvedEmail = fetched.email.trimmingCharacters(in: .whitespacesAndNewlines)
+                if resolvedSub == nil {
+                    let fetchedID = fetched.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !fetchedID.isEmpty {
+                        resolvedSub = fetchedID
+                    }
+                }
+                if resolvedName == nil,
+                   let fetchedName = fetched.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !fetchedName.isEmpty
+                {
+                    resolvedName = fetchedName
+                }
+                verifiedEmail = fetched.verifiedEmail
+            } else if let fetched = try? await makeOAuthHelper().fetchUserInfo(accessToken: normalizedCreds.accessToken) {
+                let fetchedID = fetched.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !fetchedID.isEmpty {
+                    resolvedSub = fetchedID
+                }
+                if resolvedName == nil,
+                   let fetchedName = fetched.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !fetchedName.isEmpty
+                {
+                    resolvedName = fetchedName
+                }
+                verifiedEmail = fetched.verifiedEmail
+            }
+        }
+
+        guard let finalEmail = resolvedEmail, !finalEmail.isEmpty else {
+            throw AntigravityOAuthError.userInfoFailed(
+                statusCode: 0,
+                message: "Unable to resolve Google account email from isolated agy login."
+            )
+        }
+
+        let userInfo = AntigravityOAuthUserInfo(
+            id: resolvedSub ?? "",
+            email: finalEmail,
+            name: resolvedName,
+            verifiedEmail: verifiedEmail
+        )
+
+        return AntigravityOAuthAuthorizationResult(
+            clientKey: .enterprise,
+            credentials: normalizedCreds,
+            userInfo: userInfo
         )
     }
 
@@ -1856,13 +2300,31 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             )
         }
 
-        let (decoded, resolvedClientKey) = try await executeOAuthTokenRefresh(
-            accountID: account.id,
-            refreshToken: currentCreds.refreshToken,
-            clientKey: effectiveClientKey,
-            allowAlternateClientFallback: effectiveAllowAlternate,
-            prefetchedClientConfig: prefetchedClientConfig
-        )
+        let decoded: GoogleTokenResponse
+        let resolvedClientKey: AntigravityOAuthClientKey
+        do {
+            (decoded, resolvedClientKey) = try await executeOAuthTokenRefresh(
+                accountID: account.id,
+                refreshToken: currentCreds.refreshToken,
+                clientKey: effectiveClientKey,
+                allowAlternateClientFallback: effectiveAllowAlternate,
+                prefetchedClientConfig: prefetchedClientConfig
+            )
+        } catch let error as ProviderAdapterError {
+            if case .quarantinable(reason: .oauthClientMismatch, _) = error,
+               boundClientKey == .enterprise,
+               let cliRefreshed = try await refreshViaLocalAgyCLIIfAvailable(
+                   account: account,
+                   currentCreds: currentCreds,
+                   boundClientKey: boundClientKey,
+                   isActive: isActive,
+                   now: now
+               )
+            {
+                return cliRefreshed
+            }
+            throw error
+        }
 
         let updatedCreds: AntigravityOAuthCredentials = try await {
             await acquireVaultSlot(account.credentialSlotID)
@@ -2031,6 +2493,11 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         var probesRoot = Self.agyRefreshProbesRootURL
         let tempHome = probesRoot
             .appendingPathComponent("turna-agy-refresh-\(UUID().uuidString.lowercased())", isDirectory: true)
+        Self.registerActiveStagingDirectory(tempHome)
+        defer {
+            Self.securelyPurgeRefreshStagingDirectory(tempHome)
+            Self.unregisterActiveStagingDirectory(tempHome)
+        }
         do {
             try fm.createDirectory(
                 at: probesRoot,
@@ -2054,9 +2521,6 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                 "Failed to create isolated temp directory for local agy CLI refresh fallback: \(LogRedactor.redact(error.localizedDescription))"
             )
             return nil
-        }
-        defer {
-            Self.securelyPurgeRefreshStagingDirectory(tempHome)
         }
 
         let tempConfigDir = tempHome.appendingPathComponent(".config", isDirectory: true)
@@ -2132,6 +2596,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         }
         subprocessEnv["HOME"] = tempHome.path
         subprocessEnv["XDG_CONFIG_HOME"] = tempConfigDir.path
+        subprocessEnv["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
 
         let request = SubprocessRequest(
             executablePath: agyPath,

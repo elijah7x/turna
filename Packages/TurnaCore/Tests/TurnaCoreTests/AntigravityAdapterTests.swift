@@ -258,6 +258,7 @@ struct AntigravityAdapterTests {
             keychainStore: keychain,
             httpTransport: transport,
             oauthClientProvider: makeSyntheticClientProvider(),
+            subprocessRunner: MockAgySubprocessRunner(),
             logger: TurnaLogger(logFileURL: nil),
             clock: { now }
         )
@@ -6620,13 +6621,14 @@ struct AntigravityExternalUserCLIRefreshFallbackTests {
         // ...and it is removed again once the subprocess returns.
         #expect(!FileManager.default.fileExists(atPath: homePath))
         #expect(request.environment?["XDG_CONFIG_HOME"] == isolatedHome.appendingPathComponent(".config", isDirectory: true).path)
+        #expect(request.environment?["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
         #expect(request.workingDirectoryPath == homePath)
         let environmentKeys = Set((request.environment ?? [:]).keys)
-        #expect(environmentKeys.isSuperset(of: ["HOME", "XDG_CONFIG_HOME"]))
+        #expect(environmentKeys.isSuperset(of: ["HOME", "XDG_CONFIG_HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"]))
         #expect(environmentKeys.isSubset(of: [
             "PATH", "TMPDIR", "USER", "LANG", "SSL_CERT_FILE",
             "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
-            "HOME", "XDG_CONFIG_HOME",
+            "HOME", "XDG_CONFIG_HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
         ]))
 
         // The isolated CLI was handed the stale vault token plus the account email inside its own HOME.
@@ -6970,6 +6972,357 @@ struct AntigravityExternalUserCLIRefreshFallbackTests {
         let swept = await adapter.sweepOrphanRefreshDirectories(olderThanSeconds: 0)
         #expect(swept >= 1)
         #expect(!FileManager.default.fileExists(atPath: orphanDir.path))
+    }
+
+    @Test("Custom OAuth client oauthClientMismatch on an enterprise account falls back to isolated agy CLI refresh before quarantining")
+    func customOAuthClientMismatchFallsBackToIsolatedAgyCLIRefresh() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let env = AntigravityEnvironment.sandbox(rootDirectory: root)
+        let fakeAgy = try makeFakeAgyExecutable(homeDirectory: env.homeDirectory)
+        let keychain = InMemoryKeychainStore()
+        let mismatchTransport = MockHTTPTransport { _, _ in
+            HTTPResponse(
+                statusCode: 400,
+                body: Data(#"{"error":"unauthorized_client","error_description":"Custom client does not match agy CLI token"}"#.utf8)
+            )
+        }
+        let runner = MockAgyCLIRefreshSubprocessRunner(referenceNow: Self.now)
+        await runner.setBehavior(.rotatedToken(accessToken: "SYNTHETIC_CLI_RESCUED_ACCESS", expiresOffsetSeconds: 3600, email: nil))
+
+        let adapter = AntigravityAdapter(
+            environment: env,
+            keychainStore: keychain,
+            httpTransport: mismatchTransport,
+            oauthClientProvider: makeSyntheticClientProvider(),
+            subprocessRunner: runner,
+            logger: TurnaLogger(logFileURL: nil),
+            clock: { Self.now }
+        )
+
+        let account = makeExternalUserAccount("agy-custom-mismatch", email: Self.email, expiresAt: Self.now.addingTimeInterval(-60))
+        try await seedExternalUserVault(
+            keychain,
+            account: account,
+            accessToken: "SYNTHETIC_EXPIRED_AGY_TOKEN",
+            expiresAt: Self.now.addingTimeInterval(-60)
+        )
+
+        let refreshed = try await adapter.refreshCredentialsIfNeeded(for: account, isActive: false, force: false, now: Self.now)
+        try await assertRotatedIntoVault(
+            keychain,
+            account: account,
+            refreshed: refreshed,
+            accessToken: "SYNTHETIC_CLI_RESCUED_ACCESS",
+            expiresAt: Self.now.addingTimeInterval(3600)
+        )
+        try await assertIsolatedAgyCall(
+            on: runner,
+            callIndex: 0,
+            fakeAgy: fakeAgy,
+            sandboxRoot: root,
+            sandboxHome: env.homeDirectory,
+            stagedAccessToken: "SYNTHETIC_EXPIRED_AGY_TOKEN"
+        )
+        #expect((await mismatchTransport.requests()).count == 1)
+    }
+
+    @Test("authorizeAccountInteractive falls back to isolated agy login with file token storage, surfaces observed Google auth URL once, extracts credentials, and leaves real HOME untouched")
+    func authorizeAccountInteractiveFallsBackToIsolatedAgyLogin() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let env = AntigravityEnvironment.sandbox(rootDirectory: root)
+        let fakeAgy = try makeFakeAgyExecutable(homeDirectory: env.homeDirectory)
+        let seededLiveToken = try seedStaleExternalUserLiveLogin(environment: env, email: Self.email, now: Self.now)
+        let liveBefore = snapshotRegularFiles(under: env.homeDirectory)
+
+        let loginEmail = "new-login@example.test"
+        let loginSub = "sub-new-login-001"
+        let loginName = "New Login User"
+        let loginJWT = try makeSignedTestJWT(email: loginEmail, sub: loginSub, name: loginName)
+        let loginExpiry = Self.now.addingTimeInterval(3_600)
+        let tokenPayload = try jsonData([
+            "token": [
+                "access_token": "SYNTHETIC_LOGIN_ACCESS_1",
+                "refresh_token": "SYNTHETIC_LOGIN_REFRESH_1",
+                "token_type": "Bearer",
+                "expiry": loginExpiry.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": loginEmail,
+            "id_token": loginJWT,
+        ])
+
+        let expectedObservedURL = "https://accounts.google.com/o/oauth2/v2/auth?client_id=SYNTHETIC_CLI_CLIENT&state=SYNTHETIC_STATE_123"
+        let loginRunner = MockAgyCLILoginSubprocessRunner(
+            mode: .success(
+                chunks: [
+                    Data("Opening browser to authenticate:\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id=SYNTHETIC_CLI_CLIENT".utf8),
+                    Data("&state=SYNTHETIC_STATE_123.\nWaiting for browser sign-in...\nhttps://accounts.google.com/second-should-be-ignored\n".utf8),
+                ],
+                tokenRelativePath: ".gemini/antigravity-cli/antigravity-oauth-token",
+                tokenPayload: tokenPayload
+            )
+        )
+        let zeroHTTPTransport = MockHTTPTransport { _, _ in
+            HTTPResponse(statusCode: 500, body: Data("should not hit network when JWT has email and sub".utf8))
+        }
+
+        let adapter = AntigravityAdapter(
+            environment: env,
+            keychainStore: InMemoryKeychainStore(),
+            httpTransport: zeroHTTPTransport,
+            oauthClientProvider: InMemoryAntigravityOAuthClientProvider(),
+            subprocessRunner: loginRunner,
+            logger: TurnaLogger(logFileURL: nil),
+            clock: { Self.now }
+        )
+
+        #expect(await adapter.canAuthorizeViaLocalAgyCLI())
+
+        let authURLBox = URLCaptureBox()
+        let observedURLBox = URLCaptureBox()
+
+        let result = try await adapter.authorizeAccountInteractive(
+            clientKey: .enterprise,
+            timeoutSeconds: 120,
+            onAuthorizationURL: { url in
+                await authURLBox.append(url)
+            },
+            onObservedBrowserURL: { url in
+                await observedURLBox.append(url)
+            }
+        )
+
+        #expect(result.clientKey == .enterprise)
+        #expect(result.credentials.accessToken == "SYNTHETIC_LOGIN_ACCESS_1")
+        #expect(result.credentials.refreshToken == "SYNTHETIC_LOGIN_REFRESH_1")
+        #expect(result.credentials.oauthClientKey == AntigravityOAuthClientKey.enterprise.rawValue)
+        #expect(result.userInfo.email == loginEmail)
+        #expect(result.userInfo.id == loginSub)
+        #expect(result.userInfo.name == loginName)
+
+        // onAuthorizationURL MUST NOT be called (agy login opens the browser itself),
+        // while onObservedBrowserURL MUST be called exactly once with the cleaned first Google URL.
+        #expect((await authURLBox.all()).isEmpty)
+        let observedURLs = await observedURLBox.all()
+        #expect(observedURLs.count == 1)
+        #expect(observedURLs.first?.absoluteString == expectedObservedURL)
+
+        // Verify isolated subprocess environment and staging cleanup.
+        let calls = await loginRunner.recordedCalls()
+        let call = try #require(calls.first)
+        #expect(calls.count == 1)
+        #expect(call.request.executablePath == fakeAgy.path)
+        #expect(call.request.arguments == ["login"])
+        #expect(call.request.timeoutSeconds == 120)
+        #expect(call.isolatedHomeExistedDuringCall)
+
+        let isolatedHomePath = try #require(call.request.environment?["HOME"])
+        let isolatedHomeURL = URL(fileURLWithPath: isolatedHomePath, isDirectory: true)
+        #expect(isolatedHomeURL.lastPathComponent.hasPrefix("turna-agy-login-"))
+        #expect(isolatedHomeURL.path != env.homeDirectory.path)
+        #expect(isolatedHomeURL.path != FileManager.default.homeDirectoryForCurrentUser.path)
+        #expect(!isolatedHomeURL.path.hasPrefix(root.path))
+        #expect(call.request.workingDirectoryPath == isolatedHomePath)
+        #expect(call.request.environment?["XDG_CONFIG_HOME"] == isolatedHomeURL.appendingPathComponent(".config", isDirectory: true).path)
+        #expect(call.request.environment?["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1")
+        #expect(!FileManager.default.fileExists(atPath: isolatedHomePath))
+
+        // Real sandbox homeDirectory and seeded live login remain completely untouched.
+        #expect(snapshotRegularFiles(under: env.homeDirectory) == liveBefore)
+        #expect(try Data(contentsOf: env.agyOAuthTokenURL) == seededLiveToken)
+        #expect((await zeroHTTPTransport.requests()).isEmpty)
+
+        // Fallback: token in oauth_creds.json without id_token resolves userInfo via Google userinfo endpoint.
+        let oauthCredsOnlyPayload = try jsonData([
+            "access_token": "SYNTHETIC_OAUTH_CREDS_ACCESS",
+            "refresh_token": "SYNTHETIC_OAUTH_CREDS_REFRESH",
+            "token_type": "Bearer",
+            "expiry_date": Int64(loginExpiry.timeIntervalSince1970 * 1_000),
+        ])
+        await loginRunner.setMode(
+            .success(
+                chunks: [],
+                tokenRelativePath: ".gemini/oauth_creds.json",
+                tokenPayload: oauthCredsOnlyPayload
+            )
+        )
+        let userInfoTransport = MockHTTPTransport { request, _ in
+            if request.url == AntigravityProtocolConstants.googleUserInfoEndpoint {
+                #expect(request.headers["Authorization"] == "Bearer SYNTHETIC_OAUTH_CREDS_ACCESS")
+                return HTTPResponse(
+                    statusCode: 200,
+                    body: Data(#"{"id":"sub-userinfo-fallback","email":"fallback-user@example.test","name":"Fallback User","verified_email":true}"#.utf8)
+                )
+            }
+            return HTTPResponse(statusCode: 500)
+        }
+        let fallbackAdapter = AntigravityAdapter(
+            environment: env,
+            keychainStore: InMemoryKeychainStore(),
+            httpTransport: userInfoTransport,
+            oauthClientProvider: InMemoryAntigravityOAuthClientProvider(),
+            subprocessRunner: loginRunner,
+            logger: TurnaLogger(logFileURL: nil),
+            clock: { Self.now }
+        )
+        let fallbackResult = try await fallbackAdapter.authorizeAccountInteractive(
+            clientKey: .enterprise,
+            timeoutSeconds: 60,
+            onAuthorizationURL: { _ in }
+        )
+        #expect(fallbackResult.credentials.accessToken == "SYNTHETIC_OAUTH_CREDS_ACCESS")
+        #expect(fallbackResult.credentials.oauthClientKey == AntigravityOAuthClientKey.enterprise.rawValue)
+        #expect(fallbackResult.userInfo.email == "fallback-user@example.test")
+        #expect(fallbackResult.userInfo.id == "sub-userinfo-fallback")
+        #expect(fallbackResult.userInfo.name == "Fallback User")
+
+        // Direct fetchUserInfo helper forwards through OAuth helper.
+        let directUserInfo = try await fallbackAdapter.fetchUserInfo(accessToken: "SYNTHETIC_OAUTH_CREDS_ACCESS")
+        #expect(directUserInfo.email == "fallback-user@example.test")
+
+        // Timeout maps to AntigravityOAuthError.loopbackTimedOut.
+        await loginRunner.setMode(.timedOut)
+        do {
+            _ = try await fallbackAdapter.authorizeAccountInteractive(
+                clientKey: .enterprise,
+                timeoutSeconds: 45,
+                onAuthorizationURL: { _ in }
+            )
+            Issue.record("Expected loopbackTimedOut on agy login timeout")
+        } catch let error as AntigravityOAuthError {
+            #expect(error == .loopbackTimedOut(timeoutSeconds: 45))
+        }
+
+        // Non-zero exit maps to redacted tokenExchangeFailed without leaking synthetic email/token.
+        await loginRunner.setMode(.failed(exitCode: 3, stderr: "Login failed for leaked-user@example.test with ya29.SYNTHETIC_LEAK_TOKEN"))
+        do {
+            _ = try await fallbackAdapter.authorizeAccountInteractive(
+                clientKey: .enterprise,
+                timeoutSeconds: 45,
+                onAuthorizationURL: { _ in }
+            )
+            Issue.record("Expected tokenExchangeFailed on non-zero agy login exit")
+        } catch let error as AntigravityOAuthError {
+            guard case let .tokenExchangeFailed(statusCode, _, message) = error else {
+                Issue.record("Unexpected AntigravityOAuthError: \(error)")
+                return
+            }
+            #expect(statusCode == 3)
+            #expect(!message.contains("leaked-user@example.test"))
+            #expect(!message.contains("SYNTHETIC_LEAK_TOKEN"))
+        }
+
+        // .gcp channel without config still throws missingClientConfig(.gcp) without launching agy login.
+        do {
+            _ = try await fallbackAdapter.authorizeAccountInteractive(
+                clientKey: .gcp,
+                timeoutSeconds: 45,
+                onAuthorizationURL: { _ in }
+            )
+            Issue.record("Expected missingClientConfig(.gcp)")
+        } catch let error as AntigravityOAuthError {
+            #expect(error == .missingClientConfig(.gcp))
+        }
+
+        // Active login staging dirs (< 600s) are NOT swept by the 60s refresh sweep.
+        let activeLoginDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("turna-agy-refresh-probes", isDirectory: true)
+            .appendingPathComponent("turna-agy-login-active-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: activeLoginDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: activeLoginDir) }
+        _ = await fallbackAdapter.sweepOrphanRefreshDirectories(
+            olderThanSeconds: 60,
+            wallClockNow: Date().addingTimeInterval(120)
+        )
+        #expect(FileManager.default.fileExists(atPath: activeLoginDir.path))
+    }
+}
+
+private actor URLCaptureBox {
+    private var urls: [URL] = []
+
+    func append(_ url: URL) {
+        urls.append(url)
+    }
+
+    func all() -> [URL] {
+        urls
+    }
+}
+
+private actor MockAgyCLILoginSubprocessRunner: SubprocessRunning {
+    struct Call: Sendable {
+        let request: SubprocessRequest
+        let isolatedHomeExistedDuringCall: Bool
+    }
+
+    enum Mode: Sendable {
+        case success(
+            chunks: [Data],
+            tokenRelativePath: String,
+            tokenPayload: Data
+        )
+        case timedOut
+        case failed(exitCode: Int32, stderr: String)
+    }
+
+    private var mode: Mode
+    private var calls: [Call] = []
+
+    init(mode: Mode) {
+        self.mode = mode
+    }
+
+    func setMode(_ newMode: Mode) {
+        mode = newMode
+    }
+
+    func recordedCalls() -> [Call] {
+        calls
+    }
+
+    func run(_ request: SubprocessRequest) async throws -> SubprocessResult {
+        try await run(request, onOutputChunk: nil)
+    }
+
+    func run(
+        _ request: SubprocessRequest,
+        onOutputChunk: (@Sendable (Data) -> Void)?
+    ) async throws -> SubprocessResult {
+        let homePath = request.environment?["HOME"] ?? ""
+        let existed = !homePath.isEmpty && FileManager.default.fileExists(atPath: homePath)
+        calls.append(Call(request: request, isolatedHomeExistedDuringCall: existed))
+
+        switch mode {
+        case let .success(chunks, tokenRelativePath, tokenPayload):
+            for chunk in chunks {
+                onOutputChunk?(chunk)
+            }
+            guard !homePath.isEmpty else {
+                return SubprocessResult(exitCode: 2, stderr: Data("missing HOME".utf8))
+            }
+            let targetURL = URL(fileURLWithPath: homePath, isDirectory: true)
+                .appendingPathComponent(tokenRelativePath, isDirectory: false)
+            try FileManager.default.createDirectory(
+                at: targetURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try tokenPayload.write(to: targetURL)
+            let combined = chunks.reduce(into: Data()) { $0.append($1) }
+            return SubprocessResult(exitCode: 0, stdout: combined)
+
+        case .timedOut:
+            return SubprocessResult(exitCode: -1, timedOut: true)
+
+        case let .failed(exitCode, stderr):
+            return SubprocessResult(exitCode: exitCode, stderr: Data(stderr.utf8))
+        }
     }
 }
 

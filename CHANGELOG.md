@@ -4,6 +4,30 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-14
+
+### English
+
+#### New features
+
+- Antigravity accounts can now be added directly through Sign in with Browser whenever the Antigravity CLI is installed, letting you sign in to multiple accounts repeatedly without configuring a custom OAuth client or signing out your current CLI session.
+
+#### Bug fixes
+
+- Background Antigravity refreshes no longer trigger repeated macOS "Keychain Not Found" dialogs when refreshing credentials in an isolated environment.
+- Sync Current CLI Login now reliably picks up the active Antigravity CLI account after switching or re-signing in, updates matching accounts in place without duplicates, and stays clear of unrelated credentials after signing out.
+
+### 简体中文
+
+#### 新功能
+
+- 本机已安装 Antigravity CLI 时，Antigravity「添加账号」可直接点击「使用浏览器登录」反复添加多个账号，无需手动配置自定义 OAuth 客户端，也不必先登出当前 CLI 会话。
+
+#### 问题修复
+
+- 后台隔离刷新 Antigravity 凭据时不再反复弹出 macOS「找不到用于储存“antigravity”的钥匙串」系统提示框。
+- 退出并重新登录 Antigravity CLI 后，点击「同步当前 CLI 登录」可准确同步当前活跃账号并与既有账号原地合并去重，登出后也不会误认其他遗留登录态。
+
 ## [0.2.2] - 2026-12-14
 
 ### English

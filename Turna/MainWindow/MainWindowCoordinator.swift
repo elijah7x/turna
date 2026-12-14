@@ -465,6 +465,7 @@ final class MainWindowViewModel {
     var policySettingsProvider: ProviderID
     var diagnosticLogDiskBytes: Int = 0
     var pendingActionTicket: PendingActionTicket?
+    private(set) var isAntigravityCLILoginAvailable: Bool = false
 
     // Inline Read-Only Import Wizard state
     var showImportWizardManually: Bool = false
@@ -509,6 +510,8 @@ final class MainWindowViewModel {
             guard let self, !self.isTornDown else { return }
             self.snapshot = updatedSnapshot
         }
+
+        refreshAntigravityOAuthConfigurationState()
     }
 
     func teardown() {
@@ -910,7 +913,8 @@ final class MainWindowViewModel {
         provider: ProviderID,
         label: String?,
         antigravityClientKey: AntigravityOAuthClientKey?,
-        openURL: (@MainActor (URL) -> Void)? = nil
+        openURL: (@MainActor (URL) -> Void)? = nil,
+        onObservedBrowserURL: (@MainActor (URL) -> Void)? = nil
     ) async throws -> AccountProfile {
         runtime.noteUserInteractiveActivity()
         let trimmedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -925,7 +929,33 @@ final class MainWindowViewModel {
                 } else {
                     NSWorkspace.shared.open(url)
                 }
-            }
+            },
+            onObservedBrowserURL: onObservedBrowserURL
+        )
+    }
+
+    func reauthorizeAccountInteractively(
+        accountID: AccountID,
+        preferredLabel: String? = nil,
+        antigravityClientKey: AntigravityOAuthClientKey? = nil,
+        openURL: (@MainActor (URL) -> Void)? = nil,
+        onObservedBrowserURL: (@MainActor (URL) -> Void)? = nil
+    ) async throws -> AccountProfile {
+        runtime.noteUserInteractiveActivity()
+        let trimmedLabel = preferredLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLabel = (trimmedLabel?.isEmpty == false) ? trimmedLabel : nil
+        return try await runtime.reauthorizeAccountInteractively(
+            accountID: accountID,
+            preferredLabel: resolvedLabel,
+            antigravityClientKey: antigravityClientKey,
+            openURL: { url in
+                if let openURL {
+                    openURL(url)
+                } else {
+                    NSWorkspace.shared.open(url)
+                }
+            },
+            onObservedBrowserURL: onObservedBrowserURL
         )
     }
 
@@ -947,7 +977,13 @@ final class MainWindowViewModel {
             return synced
         }
 
-        let liveCandidate = await Self.inspectCurrentLiveCLICandidate(for: provider)
+        let scannedLiveCandidate = await Self.inspectCurrentLiveCLICandidate(for: provider)
+        let liveCandidate: DiscoveredImportCandidate?
+        if let scannedLiveCandidate, provider == .antigravity {
+            liveCandidate = await runtime.enrichAntigravityLiveCandidateIfNeeded(scannedLiveCandidate)
+        } else {
+            liveCandidate = scannedLiveCandidate
+        }
         guard let liveCandidate, let liveCredentials = liveCandidate.credentials else {
             throw ProviderAdapterError.invalidResponse(
                 message: String(localized: "No active local CLI login was found for \(provider.displayName).")
@@ -1016,7 +1052,7 @@ final class MainWindowViewModel {
                 environment: liveOnlyEnv,
                 sharedKeychainBridge: keychainBridge
             )
-            return (try? await importer.scanCandidates(now: now))?.first
+            return await importer.scanLiveCandidateOnly(now: now, preferAuthoritativeKeychain: true)
         }
     }
 
@@ -1104,6 +1140,14 @@ final class MainWindowViewModel {
 
     var configuredAntigravityOAuthChannels: Set<AntigravityOAuthClientKey> {
         snapshot.configuredAntigravityOAuthChannels
+    }
+
+    func refreshAntigravityOAuthConfigurationState() {
+        trackTask {
+            let cliLoginAvailable = await self.runtime.canAuthorizeAntigravityViaLocalCLI()
+            guard !Task.isCancelled, !self.isTornDown else { return }
+            self.isAntigravityCLILoginAvailable = cliLoginAvailable
+        }
     }
 
     func saveAntigravityOAuthClientConfig(

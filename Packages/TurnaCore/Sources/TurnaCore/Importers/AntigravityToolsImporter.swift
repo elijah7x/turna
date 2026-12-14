@@ -8,6 +8,8 @@ import Foundation
 /// Never modifies source files or Keychain entries; defaults missing `oauth_client_key` to `.enterprise`
 /// (marked inferred in stored credentials so refresh may try the alternate client once if needed).
 public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
+    private static let antigravityUnifiedAccount = "antigravity-unified"
+
     public let sourceName: String = "Antigravity Tools"
     public let supportedProviders: [ProviderID] = [.antigravity]
 
@@ -42,7 +44,7 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
         }
 
         // 2. Strictly read-only scan of live agy CLI state
-        if let liveRecord = await scanLiveAgyState() {
+        if let liveRecord = await scanLiveAgyState(preferAuthoritativeKeychain: false) {
             mergeRecord(
                 liveRecord,
                 into: &mergedRecords,
@@ -61,6 +63,26 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
             "Read-only scan discovered \(candidates.count) Antigravity account candidate(s)."
         )
         return candidates
+    }
+
+    /// Strictly read-only scan of ONLY the currently active local `agy` CLI login
+    /// (`gemini/antigravity` or `gemini/antigravity-unified` Keychain + `~/.gemini/*` + `storage.json`),
+    /// without scanning `~/.antigravity_tools/`.
+    ///
+    /// When `preferAuthoritativeKeychain` is `true` (default), always reads macOS Keychain first and
+    /// anchors identity to the highest-priority valid `agy` token source (`priority 0` Keychain >
+    /// `priority 1` `antigravity-cli/antigravity-oauth-token` > `priority 2` `jetski-standalone-oauth-token`),
+    /// ignoring stale Gemini CLI `~/.gemini/google_accounts.json` / `~/.gemini/oauth_creds.json` entries.
+    public func scanLiveCandidateOnly(
+        now: Date = Date(),
+        preferAuthoritativeKeychain: Bool = true
+    ) async -> DiscoveredImportCandidate? {
+        guard let liveRecord = await scanLiveAgyState(
+            preferAuthoritativeKeychain: preferAuthoritativeKeychain
+        ) else {
+            return nil
+        }
+        return finalizeCandidate(from: liveRecord, now: now)
     }
 
     // MARK: - Antigravity Tools Scan (Read-Only)
@@ -354,14 +376,18 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
         let name: String?
         let hasConflictingEmailMetadata: Bool
         let sourcePriority: Int
+        let isAgySource: Bool
     }
 
-    private func scanLiveAgyState() async -> MergedRecord? {
+    private func scanLiveAgyState(
+        preferAuthoritativeKeychain: Bool = false
+    ) async -> MergedRecord? {
         var tokenCandidates: [LiveTokenCandidate] = []
 
-        func appendCandidate(from data: Data, priority: Int) {
+        @discardableResult
+        func appendCandidate(from data: Data, priority: Int, isAgySource: Bool) -> Bool {
             guard let parsed = AntigravityJSONHelpers.parseOAuthTokenPayloadWithIdentity(data) else {
-                return
+                return false
             }
             let claims = AntigravityJSONHelpers.parseJWTPayloadClaims(from: parsed.credentials.idToken)
             let candidateEmail = normalizedNonEmpty(parsed.email)
@@ -374,39 +400,70 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
                     sub: candidateSub,
                     name: candidateName,
                     hasConflictingEmailMetadata: parsed.hasConflictingEmailMetadata,
-                    sourcePriority: priority
+                    sourcePriority: priority,
+                    isAgySource: isAgySource
                 )
             )
+            return !parsed.hasConflictingEmailMetadata
         }
+
+        // Determine `agy`'s active slotted storage (`antigravity-oauth-token-unified-session` flag file):
+        // when present, `agy` reads/writes `gemini/antigravity-unified` and `antigravity-oauth-token-unified`;
+        // otherwise it uses the standard `gemini/antigravity` and `antigravity-oauth-token` slot.
+        let isUnifiedSessionActive = FileManager.default.fileExists(
+            atPath: environment.agyUnifiedSessionFlagURL.path
+        )
+        let primaryKeychainAccount = isUnifiedSessionActive
+            ? Self.antigravityUnifiedAccount
+            : TurnaKeychainConstants.antigravityAccount
+        let fallbackKeychainAccount = isUnifiedSessionActive
+            ? TurnaKeychainConstants.antigravityAccount
+            : Self.antigravityUnifiedAccount
+        let primaryAgyDiskURL = isUnifiedSessionActive
+            ? environment.agyUnifiedOAuthTokenURL
+            : environment.agyOAuthTokenURL
+        let fallbackAgyDiskURL = isUnifiedSessionActive
+            ? environment.agyOAuthTokenURL
+            : environment.agyUnifiedOAuthTokenURL
 
         // 1. Disk token files first (strictly read-only; zero Keychain decrypt prompts on disk-backed setups).
-        // 1a. ~/.gemini/antigravity-cli/antigravity-oauth-token (supports nested + flat JSON)
-        if let tokenData = try? Data(contentsOf: environment.agyOAuthTokenURL) {
-            appendCandidate(from: tokenData, priority: 1)
+        // 1a. Active `agy` slot disk file (`antigravity-oauth-token` or `-unified`)
+        var hasValidPrimaryAgyDisk = false
+        if let tokenData = try? Data(contentsOf: primaryAgyDiskURL) {
+            hasValidPrimaryAgyDisk = appendCandidate(from: tokenData, priority: 1, isAgySource: true)
         }
 
-        // 1b. ~/.gemini/antigravity/antigravity-oauth-token (legacy directory, strictly read-only)
-        if let legacyTokenData = try? Data(contentsOf: environment.legacyAgyOAuthTokenURL) {
-            appendCandidate(from: legacyTokenData, priority: 4)
+        // 1b. Inactive `agy` slot disk file (fallback only when active disk file has no valid candidate)
+        if !hasValidPrimaryAgyDisk, let fallbackDiskData = try? Data(contentsOf: fallbackAgyDiskURL) {
+            appendCandidate(from: fallbackDiskData, priority: 3, isAgySource: true)
         }
 
         // 1c. ~/.gemini/jetski-standalone-oauth-token (optional, strictly read-only)
         if let standaloneData = try? Data(contentsOf: environment.jetskiStandaloneOAuthTokenURL) {
-            appendCandidate(from: standaloneData, priority: 2)
+            appendCandidate(from: standaloneData, priority: 4, isAgySource: true)
         }
 
-        // 1d. ~/.gemini/oauth_creds.json
-        if let credsData = try? Data(contentsOf: environment.oauthCredsURL) {
-            appendCandidate(from: credsData, priority: 3)
+        if !preferAuthoritativeKeychain {
+            // 1d. ~/.gemini/oauth_creds.json (Gemini CLI; excluded from explicit `agy` CLI sync so
+            //     `agy logout` never falls back to or adopts an unrelated Gemini CLI login).
+            if let credsData = try? Data(contentsOf: environment.oauthCredsURL) {
+                appendCandidate(from: credsData, priority: 5, isAgySource: false)
+            }
+
+            // 1e. ~/.gemini/antigravity/antigravity-oauth-token (legacy directory, strictly read-only)
+            if let legacyTokenData = try? Data(contentsOf: environment.legacyAgyOAuthTokenURL) {
+                appendCandidate(from: legacyTokenData, priority: 6, isAgySource: false)
+            }
         }
 
-        // 1e. ~/.gemini/google_accounts.json (read before Keychain fallback so stale disk files
+        // 1f. ~/.gemini/google_accounts.json (read before Keychain fallback so stale disk files
         //     from a different account do not suppress Keychain lookup for the active account).
         let googleAccountsDict = readJSONObjectIfExists(at: environment.googleAccountsURL)
         let activeEmail = googleAccountsDict.flatMap {
             AntigravityJSONHelpers.firstNonEmptyString($0, keys: ["active"])
         }
-        let activeLower = normalizedNonEmpty(activeEmail)?.lowercased()
+        let normalizedActiveEmail = normalizedNonEmpty(activeEmail)
+        let activeLower = normalizedActiveEmail?.lowercased()
         let hasMatchingDiskCandidate: Bool = {
             if let activeLower {
                 return tokenCandidates.contains { $0.email?.lowercased() == activeLower }
@@ -414,15 +471,25 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
             return !tokenCandidates.isEmpty
         }()
 
-        // 2. Keychain svce='gemini', acct='antigravity' fallback ONLY when disk has no token
-        //    matching the active account (read-only; supports go-keyring-base64: + nested + flat JSON).
-        if !hasMatchingDiskCandidate {
+        // 2. Keychain svce='gemini', active slot (`antigravity-unified` when unified session flag exists,
+        //    else `antigravity`), falling back to the alternate slot only when the active slot has neither
+        //    Keychain nor valid disk credentials.
+        if preferAuthoritativeKeychain || !hasMatchingDiskCandidate {
             do {
                 if let keychainData = try await sharedKeychainBridge.readSecret(
                     service: TurnaKeychainConstants.antigravityService,
-                    account: TurnaKeychainConstants.antigravityAccount
+                    account: primaryKeychainAccount,
+                    allowInteractivePrompt: preferAuthoritativeKeychain
                 ) {
-                    appendCandidate(from: keychainData, priority: 0)
+                    appendCandidate(from: keychainData, priority: 0, isAgySource: true)
+                } else if !hasValidPrimaryAgyDisk,
+                          let fallbackData = try await sharedKeychainBridge.readSecret(
+                              service: TurnaKeychainConstants.antigravityService,
+                              account: fallbackKeychainAccount,
+                              allowInteractivePrompt: preferAuthoritativeKeychain
+                          )
+                {
+                    appendCandidate(from: fallbackData, priority: 2, isAgySource: true)
                 }
             } catch {
                 logger.warning(
@@ -436,116 +503,238 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
         let storageDict = readJSONObjectIfExists(at: environment.storageJSONURL)
         let liveDeviceProfile = storageDict.flatMap { AntigravityJSONHelpers.parseDeviceProfile(from: $0) }
 
-        // Anchor live identity to `google_accounts.json` active email (or highest-priority live candidate),
-        // and only merge token files confirmed to belong to the same account identity.
         let sortedByPriority = tokenCandidates.sorted { $0.sourcePriority < $1.sourcePriority }
-        let anchorCandidate: LiveTokenCandidate? = {
-            if let activeLower = normalizedNonEmpty(activeEmail)?.lowercased() {
-                if let matching = sortedByPriority.first(where: { $0.email?.lowercased() == activeLower }) {
-                    return matching
-                }
-                return nil
-            }
-            return sortedByPriority.first
-        }()
 
-        let anchorEmail = normalizedNonEmpty(activeEmail) ?? anchorCandidate?.email
-        let anchorLowerEmail = anchorEmail?.lowercased()
-        let anchorSub = anchorCandidate?.sub ?? anchorLowerEmail.flatMap { lowerEmail in
-            sortedByPriority.first(where: { $0.email?.lowercased() == lowerEmail })?.sub
-        }
-        let distinctCandidateEmails = Set(sortedByPriority.compactMap { $0.email?.lowercased() })
-        let distinctCandidateSubs = Set(sortedByPriority.compactMap(\.sub))
-        let hasConflictingIdentityInCandidates: Bool = distinctCandidateEmails.count > 1
-            || distinctCandidateSubs.count > 1
-            || sortedByPriority.contains { cand in
-                if cand.hasConflictingEmailMetadata {
-                    return true
-                }
-                if let anchorLowerEmail,
-                   let candLowerEmail = cand.email?.lowercased(),
-                   candLowerEmail != anchorLowerEmail
-                {
-                    return true
-                }
-                if let anchorSub,
-                   let candSub = cand.sub,
-                   candSub != anchorSub
-                {
-                    return true
-                }
-                return false
-            }
-        let anchorRefreshTokens = Set(
-            sortedByPriority.compactMap { cand -> String? in
-                guard !cand.credentials.refreshToken.isEmpty else { return nil }
-                if let anchorLowerEmail, let candEmail = cand.email?.lowercased(), candEmail == anchorLowerEmail {
-                    return cand.credentials.refreshToken
-                }
-                if let anchorSub, let candSub = cand.sub, candSub == anchorSub {
-                    return cand.credentials.refreshToken
-                }
-                if anchorLowerEmail == nil && anchorSub == nil,
-                   let anchorPriority = anchorCandidate?.sourcePriority,
-                   cand.sourcePriority == anchorPriority
-                {
-                    return cand.credentials.refreshToken
-                }
-                return nil
-            }
-        )
+        let anchorEmail: String?
+        let anchorSub: String?
+        let sameAccountCandidates: [LiveTokenCandidate]
 
-        let sameAccountCandidates = sortedByPriority.filter { cand in
-            let candLowerEmail = cand.email?.lowercased()
-            let candSub = cand.sub
-
-            // Reject any explicit identity mismatch.
-            if let anchorLowerEmail, let candLowerEmail, candLowerEmail != anchorLowerEmail {
-                return false
+        if preferAuthoritativeKeychain {
+            // `agy login` / `agy logout` only manage `agy`'s own storage slots (Keychain `gemini/antigravity`
+            // or `gemini/antigravity-unified`, `antigravity-cli/antigravity-oauth-token`[`-unified`], and
+            // `jetski-standalone-oauth-token`) and never update Gemini CLI's `google_accounts.json` or
+            // `oauth_creds.json`. Require a valid `agy` token source and never assign unverified
+            // `google_accounts.json` email when the token carries no embedded identity.
+            let validCandidates = sortedByPriority.filter {
+                !$0.hasConflictingEmailMetadata && $0.isAgySource
             }
-            if let anchorSub, let candSub, candSub != anchorSub {
-                return false
-            }
+            let resolvedAnchor = validCandidates.first
 
-            // If an anchor identity is established, require secondary/legacy files to positively confirm
-            // the same account (matching email, matching sub, or matching refresh_token; unlabelled candidates
-            // are NEVER attached when any disk/Keychain candidate carries a conflicting identity).
-            if anchorLowerEmail != nil || anchorSub != nil {
-                if let anchorLowerEmail, candLowerEmail == anchorLowerEmail {
-                    return true
-                }
-                if let anchorSub, candSub == anchorSub {
-                    return true
-                }
-                if candLowerEmail == nil && candSub == nil {
-                    guard !hasConflictingIdentityInCandidates else {
-                        return false
+            if let resolvedAnchor {
+                let anchorHasExplicitIdentity = (resolvedAnchor.email != nil || resolvedAnchor.sub != nil)
+
+                if anchorHasExplicitIdentity {
+                    let resolvedAnchorEmail = resolvedAnchor.email
+                        ?? resolvedAnchor.sub.flatMap { sub in
+                            validCandidates.first(where: { $0.sub == sub && $0.email != nil })?.email
+                        }
+                    let resolvedAnchorLowerEmail = resolvedAnchorEmail?.lowercased()
+                    let resolvedAnchorSub = resolvedAnchor.sub
+                        ?? resolvedAnchorLowerEmail.flatMap { lowerEmail in
+                            validCandidates.first(where: { $0.email?.lowercased() == lowerEmail && $0.sub != nil })?.sub
+                        }
+
+                    anchorEmail = resolvedAnchorEmail
+                    anchorSub = resolvedAnchorSub
+
+                    let anchorRefreshTokens = Set(
+                        validCandidates.compactMap { cand -> String? in
+                            guard !cand.credentials.refreshToken.isEmpty else { return nil }
+                            if cand.sourcePriority == resolvedAnchor.sourcePriority {
+                                return cand.credentials.refreshToken
+                            }
+                            if let resolvedAnchorLowerEmail, cand.email?.lowercased() == resolvedAnchorLowerEmail {
+                                return cand.credentials.refreshToken
+                            }
+                            if let resolvedAnchorSub, cand.sub == resolvedAnchorSub {
+                                return cand.credentials.refreshToken
+                            }
+                            return nil
+                        }
+                    )
+
+                    let distinctEmails = Set(sortedByPriority.compactMap { $0.email?.lowercased() })
+                    let distinctSubs = Set(sortedByPriority.compactMap(\.sub))
+                    let hasConflictingIdentity = distinctEmails.count > 1
+                        || distinctSubs.count > 1
+                        || sortedByPriority.contains { cand in
+                            if cand.hasConflictingEmailMetadata { return true }
+                            if let resolvedAnchorLowerEmail,
+                               let candLowerEmail = cand.email?.lowercased(),
+                               candLowerEmail != resolvedAnchorLowerEmail
+                            {
+                                return true
+                            }
+                            if let resolvedAnchorSub,
+                               let candSub = cand.sub,
+                               candSub != resolvedAnchorSub
+                            {
+                                return true
+                            }
+                            return false
+                        }
+
+                    sameAccountCandidates = validCandidates.filter { cand in
+                        if cand.sourcePriority == resolvedAnchor.sourcePriority {
+                            return true
+                        }
+                        let candLowerEmail = cand.email?.lowercased()
+                        let candSub = cand.sub
+
+                        if let resolvedAnchorLowerEmail, let candLowerEmail, candLowerEmail != resolvedAnchorLowerEmail {
+                            return false
+                        }
+                        if let resolvedAnchorSub, let candSub, candSub != resolvedAnchorSub {
+                            return false
+                        }
+                        if let resolvedAnchorLowerEmail, candLowerEmail == resolvedAnchorLowerEmail {
+                            return true
+                        }
+                        if let resolvedAnchorSub, candSub == resolvedAnchorSub {
+                            return true
+                        }
+                        if candLowerEmail == nil && candSub == nil {
+                            guard !hasConflictingIdentity else { return false }
+                            return !cand.credentials.refreshToken.isEmpty
+                                && anchorRefreshTokens.contains(cand.credentials.refreshToken)
+                        }
+                        return !cand.credentials.refreshToken.isEmpty
+                            && anchorRefreshTokens.contains(cand.credentials.refreshToken)
                     }
-                    if !cand.credentials.refreshToken.isEmpty && anchorRefreshTokens.contains(cand.credentials.refreshToken) {
+                } else {
+                    // Valid `agy` token without embedded email/sub: only adopt identity from siblings
+                    // sharing the exact same refresh_token; leave email unset until verified by userinfo
+                    // so stale `google_accounts.json` can never hijack a newly logged-in token.
+                    let anchorRefreshToken = resolvedAnchor.credentials.refreshToken
+                    let matchingTokenSiblings = validCandidates.filter { cand in
+                        cand.sourcePriority != resolvedAnchor.sourcePriority
+                            && !anchorRefreshToken.isEmpty
+                            && cand.credentials.refreshToken == anchorRefreshToken
+                    }
+                    anchorEmail = matchingTokenSiblings.compactMap(\.email).first
+                    anchorSub = matchingTokenSiblings.compactMap(\.sub).first
+                    sameAccountCandidates = [resolvedAnchor] + matchingTokenSiblings
+                }
+            } else {
+                anchorEmail = nil
+                anchorSub = nil
+                sameAccountCandidates = []
+            }
+        } else {
+            // Anchor live identity to `google_accounts.json` active email (or highest-priority live candidate),
+            // and only merge token files confirmed to belong to the same account identity.
+            let anchorCandidate: LiveTokenCandidate? = {
+                if let activeLower {
+                    if let matching = sortedByPriority.first(where: { $0.email?.lowercased() == activeLower }) {
+                        return matching
+                    }
+                    return nil
+                }
+                return sortedByPriority.first
+            }()
+
+            let resolvedAnchorEmail = normalizedActiveEmail ?? anchorCandidate?.email
+            let anchorLowerEmail = resolvedAnchorEmail?.lowercased()
+            let resolvedAnchorSub = anchorCandidate?.sub ?? anchorLowerEmail.flatMap { lowerEmail in
+                sortedByPriority.first(where: { $0.email?.lowercased() == lowerEmail })?.sub
+            }
+
+            anchorEmail = resolvedAnchorEmail
+            anchorSub = resolvedAnchorSub
+
+            let distinctCandidateEmails = Set(sortedByPriority.compactMap { $0.email?.lowercased() })
+            let distinctCandidateSubs = Set(sortedByPriority.compactMap(\.sub))
+            let hasConflictingIdentityInCandidates: Bool = distinctCandidateEmails.count > 1
+                || distinctCandidateSubs.count > 1
+                || sortedByPriority.contains { cand in
+                    if cand.hasConflictingEmailMetadata {
                         return true
                     }
-                    return cand.sourcePriority <= 1 && anchorCandidate == nil
+                    if let anchorLowerEmail,
+                       let candLowerEmail = cand.email?.lowercased(),
+                       candLowerEmail != anchorLowerEmail
+                    {
+                        return true
+                    }
+                    if let resolvedAnchorSub,
+                       let candSub = cand.sub,
+                       candSub != resolvedAnchorSub
+                    {
+                        return true
+                    }
+                    return false
                 }
-                return !cand.credentials.refreshToken.isEmpty && anchorRefreshTokens.contains(cand.credentials.refreshToken)
-            }
+            let anchorRefreshTokens = Set(
+                sortedByPriority.compactMap { cand -> String? in
+                    guard !cand.credentials.refreshToken.isEmpty else { return nil }
+                    if let anchorLowerEmail, let candEmail = cand.email?.lowercased(), candEmail == anchorLowerEmail {
+                        return cand.credentials.refreshToken
+                    }
+                    if let resolvedAnchorSub, let candSub = cand.sub, candSub == resolvedAnchorSub {
+                        return cand.credentials.refreshToken
+                    }
+                    if anchorLowerEmail == nil && resolvedAnchorSub == nil,
+                       let anchorPriority = anchorCandidate?.sourcePriority,
+                       cand.sourcePriority == anchorPriority
+                    {
+                        return cand.credentials.refreshToken
+                    }
+                    return nil
+                }
+            )
 
-            // Without an anchor email or sub, never combine arbitrary candidates indiscriminately:
-            // keep only the single anchor source or unlabelled candidates sharing the exact same refresh_token.
-            guard let anchorCandidate else {
+            sameAccountCandidates = sortedByPriority.filter { cand in
+                let candLowerEmail = cand.email?.lowercased()
+                let candSub = cand.sub
+
+                // Reject any explicit identity mismatch.
+                if let anchorLowerEmail, let candLowerEmail, candLowerEmail != anchorLowerEmail {
+                    return false
+                }
+                if let resolvedAnchorSub, let candSub, candSub != resolvedAnchorSub {
+                    return false
+                }
+
+                // If an anchor identity is established, require secondary/legacy files to positively confirm
+                // the same account (matching email, matching sub, or matching refresh_token; unlabelled candidates
+                // are NEVER attached when any disk/Keychain candidate carries a conflicting identity).
+                if anchorLowerEmail != nil || resolvedAnchorSub != nil {
+                    if let anchorLowerEmail, candLowerEmail == anchorLowerEmail {
+                        return true
+                    }
+                    if let resolvedAnchorSub, candSub == resolvedAnchorSub {
+                        return true
+                    }
+                    if candLowerEmail == nil && candSub == nil {
+                        guard !hasConflictingIdentityInCandidates else {
+                            return false
+                        }
+                        if !cand.credentials.refreshToken.isEmpty && anchorRefreshTokens.contains(cand.credentials.refreshToken) {
+                            return true
+                        }
+                        return cand.sourcePriority <= 1 && anchorCandidate == nil
+                    }
+                    return !cand.credentials.refreshToken.isEmpty && anchorRefreshTokens.contains(cand.credentials.refreshToken)
+                }
+
+                // Without an anchor email or sub, never combine arbitrary candidates indiscriminately:
+                // keep only the single anchor source or unlabelled candidates sharing the exact same refresh_token.
+                guard let anchorCandidate else {
+                    return false
+                }
+                if cand.sourcePriority == anchorCandidate.sourcePriority {
+                    return true
+                }
+                if !cand.hasConflictingEmailMetadata,
+                   candLowerEmail == nil,
+                   candSub == nil,
+                   !cand.credentials.refreshToken.isEmpty,
+                   anchorRefreshTokens.contains(cand.credentials.refreshToken)
+                {
+                    return true
+                }
                 return false
             }
-            if cand.sourcePriority == anchorCandidate.sourcePriority {
-                return true
-            }
-            if !cand.hasConflictingEmailMetadata,
-               candLowerEmail == nil,
-               candSub == nil,
-               !cand.credentials.refreshToken.isEmpty,
-               anchorRefreshTokens.contains(cand.credentials.refreshToken)
-            {
-                return true
-            }
-            return false
         }
 
         let mergedLiveToken = combineLiveTokenCandidates(sameAccountCandidates.map(\.credentials))
@@ -556,8 +745,14 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
         let resolvedSub = anchorSub ?? jwtClaims.sub
         let explicitClientKey = mergedLiveToken.flatMap { AntigravityJSONHelpers.parseOAuthClientKey($0.oauthClientKey) }
 
-        guard resolvedEmail != nil || resolvedSub != nil || mergedLiveToken != nil else {
-            return nil
+        if preferAuthoritativeKeychain {
+            guard mergedLiveToken != nil else {
+                return nil
+            }
+        } else {
+            guard resolvedEmail != nil || resolvedSub != nil || mergedLiveToken != nil else {
+                return nil
+            }
         }
 
         return MergedRecord(
@@ -928,6 +1123,8 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
         }
         let seed = normalizedNonEmpty(record.sub)
             ?? normalizedNonEmpty(record.email)?.lowercased()
+            ?? normalizedNonEmpty(record.credentials?.refreshToken)
+            ?? normalizedNonEmpty(record.credentials?.accessToken)
             ?? "live-unknown"
         let digest = SHA256.hash(data: Data(seed.utf8))
         let hexPrefix = digest.prefix(6).map { String(format: "%02x", $0) }.joined()

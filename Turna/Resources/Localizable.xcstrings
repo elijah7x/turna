@@ -4673,6 +4673,22 @@
         }
       }
     },
+    "Signs in with an isolated Antigravity browser session without changing your active CLI login.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signs in with an isolated Antigravity browser session without changing your active CLI login."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过隔离的 Antigravity 浏览器会话添加账号，不会登出或影响当前活跃的 CLI 账号。"
+          }
+        }
+      }
+    },
     "Skipped": {
       "localizations": {
         "en": {
