@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "version": "0.3.0",
-  "build": "8",
+  "version": "0.3.1",
+  "build": "9",
   "minimum_system_version": "15.0",
-  "download_url": "https://github.com/elijah7x/turna/releases/download/v0.3.0/Turna-0.3.0-8.dmg",
-  "sha256": "0dd1748d1be4a0e3846a2b7a1afa2dfc2f7194c90629983bafe1af553cf93458",
-  "size": 2581371,
-  "notes": "## English\n\n### New features\n\n- Antigravity Ultra accounts now distinguish Ultra 5× and Ultra 20× plan badges across both the main window and the menu bar, mirroring Claude's Max 5× and Max 20× presentation.\n\n### Bug fixes\n\n- Antigravity browser sign-in now always uses the standard consumer session, preventing freshly added Ultra accounts from showing an Enterprise badge or getting falsely marked as unavailable for automatic switching.\n- Accounts signed in on an incompatible channel now show a clear channel mismatch prompt for one-click re-authorization instead of a suspension warning, and manual refresh immediately re-checks restricted accounts.\n- Clearing accounts and signing back in right away no longer races with pending removal cleanup.\n\n## 简体中文\n\n### 新功能\n\n- Antigravity Ultra 账号现已在主窗口与菜单栏区分显示 Ultra 5× 与 Ultra 20× 徽标，与 Claude 的 Max 5× / Max 20× 呈现保持一致。\n\n### 问题修复\n\n- Antigravity「使用浏览器登录」现固定采用标准消费者会话，避免新添加的 Ultra 账号误显示为 Enterprise 徽标或被误判为「该账号当前不可用于自动切号」。\n- 此前通过不兼容通道登录的账号会明确提示通道不匹配并引导一键重新授权，不再误报受限；手动刷新也会立即重查受限账号状态。\n- 清空账号后立刻重新添加或同步不再与后台删除清理产生竞态。\n",
-  "published_at": "2026-12-14T11:45:22Z"
+  "download_url": "https://github.com/elijah7x/turna/releases/download/v0.3.1/Turna-0.3.1-9.dmg",
+  "sha256": "38ec8eb35b8a5b92662f2daba4b1ceaf1f4ced13f66ea374b26ddb63bf73dbc1",
+  "size": 2607051,
+  "notes": "## English\n\n### Bug fixes\n\n- Switching Antigravity accounts now clears lingering unified-login sessions so newly started Antigravity tools actually use the selected account instead of silently staying on the previous one. Any unmanaged login found there is backed up into Turna before switching and restored if the switch rolls back.\n- External unified-login sessions are now detected automatically instead of leaving Turna showing a stale active badge, and using Sync Current CLI Login cleanly adopts that active session without triggering repeat warnings.\n- When active Antigravity sessions are already running during a switch, Turna now displays a calm dismissible reminder that existing sessions keep the previous account until restarted, without interrupting ongoing work.\n\n## 简体中文\n\n### 问题修复\n\n- 切换 Antigravity 账号时会自动接管并清理残留的统一登录会话，确保新启动的工具真正使用刚切到的账号，不再静默停留在旧号；若检测到未纳管账号会先备份入库，并在回滚时完整恢复。\n- 外部通过统一登录切换账号时会自动触发告警并清除过期活跃标记，点击「同步当前 CLI 登录」接管该会话后也不会再反复误报。\n- 切号时若检测到仍有运行中的 Antigravity 会话，界面会展示可关闭的温和提示，说明现有会话需重启后才生效，且绝不中断正在进行的任务。\n",
+  "published_at": "2026-12-17T03:03:05Z"
 }
