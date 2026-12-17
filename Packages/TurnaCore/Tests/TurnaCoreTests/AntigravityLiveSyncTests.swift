@@ -763,4 +763,79 @@ struct AntigravityLiveSyncTests {
         #expect(thirdMerge.accounts.count == 2)
         #expect(thirdMerge.summary.importedCount == 1)
     }
+
+    @Test("scanLiveCandidateOnly recognizes macOS keyring-mode unified session flag and reads gemini/antigravity-unified over a different legacy account")
+    func liveSyncRecognizesKeyringUnifiedSessionFlagWithoutCLIFlag() async throws {
+        let root = try makeLiveSyncSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let env = AntigravityEnvironment.sandbox(rootDirectory: root)
+        let fileStore = AtomicFileStore()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let expiryISO = now.addingTimeInterval(3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+
+        #expect(TurnaKeychainConstants.antigravityUnifiedAccount == "antigravity-unified")
+        #expect(env.agyKeyringUnifiedSessionFlagURL == env.homeDirectory
+            .appendingPathComponent(".gemini", isDirectory: true)
+            .appendingPathComponent("antigravity-unified-session", isDirectory: false)
+            .standardizedFileURL)
+
+        // macOS keyring-mode flag exists; the CLI-directory unified session flag does NOT exist.
+        #expect(!env.hasActiveUnifiedSessionFlag)
+        try fileStore.writeData(Data("1\n".utf8), to: env.agyKeyringUnifiedSessionFlagURL)
+        #expect(env.hasActiveUnifiedSessionFlag)
+        #expect(!FileManager.default.fileExists(atPath: env.agyUnifiedSessionFlagURL.path))
+
+        let legacyJWT = try makeLiveSyncJWT(email: "legacy@example.test", sub: "sub-legacy-keyring", name: "Legacy User")
+        let unifiedJWT = try makeLiveSyncJWT(email: "unified-keyring@example.test", sub: "sub-unified-keyring", name: "Unified Keyring")
+        let keychainRunner = MockLiveSyncKeychainRunner(
+            initialKeychain: [
+                "\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityAccount)":
+                    try encodeLiveSyncGoKeyringJSON([
+                        "token": [
+                            "access_token": "SYNTHETIC_LEGACY_KEYCHAIN_ACCESS",
+                            "refresh_token": "SYNTHETIC_LEGACY_KEYCHAIN_REFRESH",
+                            "id_token": legacyJWT,
+                            "expiry": expiryISO,
+                        ],
+                        "auth_method": "consumer",
+                        "id_token_email": "legacy@example.test",
+                    ]),
+                "\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityUnifiedAccount)":
+                    try encodeLiveSyncGoKeyringJSON([
+                        "token": [
+                            "access_token": "SYNTHETIC_KEYRING_UNIFIED_ACCESS",
+                            "refresh_token": "SYNTHETIC_KEYRING_UNIFIED_REFRESH",
+                            "id_token": unifiedJWT,
+                            "token_type": "Bearer",
+                            "expiry": expiryISO,
+                        ],
+                        "auth_method": "consumer",
+                        "id_token_email": "unified-keyring@example.test",
+                    ]),
+            ]
+        )
+        let importer = AntigravityToolsImporter(
+            environment: env,
+            sharedKeychainBridge: SharedKeychainBridge(subprocessRunner: keychainRunner),
+            logger: TurnaLogger(logFileURL: nil)
+        )
+
+        let candidate = try #require(await importer.scanLiveCandidateOnly(now: now))
+        #expect(candidate.profile.email == "unified-keyring@example.test")
+        #expect(candidate.profile.providerAccountID == "sub-unified-keyring")
+        #expect(candidate.profile.oauthClientKey == .enterprise)
+        #expect(candidate.isCurrentlyActiveInSource)
+        if case let .antigravity(creds)? = candidate.credentials {
+            #expect(creds.accessToken == "SYNTHETIC_KEYRING_UNIFIED_ACCESS")
+            #expect(creds.refreshToken == "SYNTHETIC_KEYRING_UNIFIED_REFRESH")
+        } else {
+            Issue.record("Expected credentials from gemini/antigravity-unified")
+        }
+
+        let commands = (await keychainRunner.requests()).map { String(decoding: $0.stdinData ?? Data(), as: UTF8.self) }
+        #expect(commands.count == 1)
+        #expect(commands[0].contains("-a \"\(TurnaKeychainConstants.antigravityUnifiedAccount)\""))
+        #expect(!commands.contains { $0.contains("-a \"\(TurnaKeychainConstants.antigravityAccount)\"") })
+    }
 }

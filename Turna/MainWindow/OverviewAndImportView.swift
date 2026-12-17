@@ -335,7 +335,9 @@ private struct OverviewProviderGroupView: View {
         if viewModel.snapshot.desktopRestartAdvisories.contains(provider) {
             TurnaCalmBanner(
                 severity: .neutral,
-                text: String(localized: "Restart Codex desktop app when convenient so it picks up the newly active account."),
+                text: provider == .codex
+                    ? String(localized: "Restart Codex desktop app when convenient so it picks up the newly active account.")
+                    : String(localized: "Running agy sessions keep the previous account until restarted or reopened."),
                 actionTitle: provider == .codex ? String(localized: "Restart Codex.app") : nil,
                 onAction: provider == .codex ? { viewModel.restartCodexDesktop() } : nil,
                 secondaryActionTitle: String(localized: "Dismiss"),

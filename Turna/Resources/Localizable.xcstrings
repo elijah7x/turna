@@ -753,6 +753,22 @@
         }
       }
     },
+    "Antigravity CLI is using an external unified login session. Switch in Turna to take over, or sync your CLI login. Auto-switch has been paused.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity CLI is using an external unified login session. Switch in Turna to take over, or sync your CLI login. Auto-switch has been paused."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity CLI 当前处于外部统一登录（unified）会话。请在 Turna 重新切号接管或同步当前 CLI 登录，自动切换已暂停。"
+          }
+        }
+      }
+    },
     "Antigravity OAuth client is not configured. Open Antigravity settings to configure or import it.": {
       "localizations": {
         "en": {
@@ -4189,6 +4205,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "重试下载"
+          }
+        }
+      }
+    },
+    "Running agy sessions keep the previous account until restarted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running agy sessions keep the previous account until restarted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中的 agy 会话将继续使用旧账号，重启后生效"
+          }
+        }
+      }
+    },
+    "Running agy sessions keep the previous account until restarted or reopened.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running agy sessions keep the previous account until restarted or reopened."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中的 agy 会话将继续使用旧账号，重启对应应用或重开会话后生效。"
           }
         }
       }

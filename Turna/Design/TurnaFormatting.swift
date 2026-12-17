@@ -436,6 +436,13 @@ public enum TurnaFormatting: Sendable {
                 localized: "An external tool switched \(provider.displayName) to \(label). Turna adopted the current login without overwriting."
             )
         }
+        if provider == .antigravity,
+           externalLabel?.trimmingCharacters(in: .whitespacesAndNewlines) == AntigravityAdapter.unifiedSessionExternalLabel
+        {
+            return String(
+                localized: "Antigravity CLI is using an external unified login session. Switch in Turna to take over, or sync your CLI login. Auto-switch has been paused."
+            )
+        }
         if let ext = externalLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
            !ext.isEmpty,
            ext != "<redacted-email>"

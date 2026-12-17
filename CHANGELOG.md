@@ -4,6 +4,24 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
+### English
+
+#### Bug fixes
+
+- Switching Antigravity accounts now clears lingering unified-login sessions so newly started Antigravity tools actually use the selected account instead of silently staying on the previous one. Any unmanaged login found there is backed up into Turna before switching and restored if the switch rolls back.
+- External unified-login sessions are now detected automatically instead of leaving Turna showing a stale active badge, and using Sync Current CLI Login cleanly adopts that active session without triggering repeat warnings.
+- When active Antigravity sessions are already running during a switch, Turna now displays a calm dismissible reminder that existing sessions keep the previous account until restarted, without interrupting ongoing work.
+
+### 简体中文
+
+#### 问题修复
+
+- 切换 Antigravity 账号时会自动接管并清理残留的统一登录会话，确保新启动的工具真正使用刚切到的账号，不再静默停留在旧号；若检测到未纳管账号会先备份入库，并在回滚时完整恢复。
+- 外部通过统一登录切换账号时会自动触发告警并清除过期活跃标记，点击「同步当前 CLI 登录」接管该会话后也不会再反复误报。
+- 切号时若检测到仍有运行中的 Antigravity 会话，界面会展示可关闭的温和提示，说明现有会话需重启后才生效，且绝不中断正在进行的任务。
+
 ## [0.3.0] - 2026-12-14
 
 ### English

@@ -1835,6 +1835,7 @@ final class MenuBarProviderDetailView: NSView {
         case reauthorizeAccount(AccountID)
         case openMainWindow
         case restartCodexDesktop
+        case dismissDesktopRestartAdvisory
         case retryRefresh
     }
 
@@ -1858,6 +1859,7 @@ final class MenuBarProviderDetailView: NSView {
     var onReauthorizeAccount: ((ProviderID, AccountID) -> Void)?
     var onDismissRollback: ((ProviderID) -> Void)?
     var onRestartCodexDesktop: (() -> Void)?
+    var onDismissDesktopRestartAdvisory: ((ProviderID) -> Void)?
     var onRetryRefresh: ((ProviderID) -> Void)?
 
     private var currentProvider: ProviderID = .claude
@@ -1968,6 +1970,7 @@ final class MenuBarProviderDetailView: NSView {
         onReauthorizeAccount = nil
         onDismissRollback = nil
         onRestartCodexDesktop = nil
+        onDismissDesktopRestartAdvisory = nil
         onRetryRefresh = nil
     }
 
@@ -2255,6 +2258,8 @@ final class MenuBarProviderDetailView: NSView {
                 self.onOpenMainWindow?(self.currentProvider)
             case .restartCodexDesktop:
                 self.onRestartCodexDesktop?()
+            case .dismissDesktopRestartAdvisory:
+                self.onDismissDesktopRestartAdvisory?(self.currentProvider)
             case .retryRefresh:
                 self.onRetryRefresh?(self.currentProvider)
             }
@@ -2757,6 +2762,16 @@ final class MenuBarProviderDetailView: NSView {
                 message: String(localized: "Restart Codex.app to apply switched account"),
                 actionTitle: String(localized: "Restart Codex.app"),
                 actionKind: .restartCodexDesktop,
+                tone: .amber,
+                coversMissingQuota: false
+            )
+        }
+
+        if state.provider == .antigravity && state.hasDesktopRestartAdvisory {
+            return StatusNotice(
+                message: String(localized: "Running agy sessions keep the previous account until restarted"),
+                actionTitle: String(localized: "Dismiss"),
+                actionKind: .dismissDesktopRestartAdvisory,
                 tone: .amber,
                 coversMissingQuota: false
             )

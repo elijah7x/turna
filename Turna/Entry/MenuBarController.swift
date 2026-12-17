@@ -779,6 +779,9 @@ public final class MenuBarController: NSObject {
         detailView.onRestartCodexDesktop = { [weak self] in
             self?.runtime.restartCodexDesktopGracefully()
         }
+        detailView.onDismissDesktopRestartAdvisory = { [weak self] provider in
+            self?.runtime.dismissDesktopRestartAdvisory(for: provider)
+        }
         detailView.onRetryRefresh = { [weak self] provider in
             self?.runtime.triggerManualRefresh(providers: [provider])
         }
@@ -969,7 +972,7 @@ public final class MenuBarController: NSObject {
         let hasCriticalError = snapshot.rollbackNotices[provider] != nil || isActiveQuarantined
         let hasWarning = snapshot.splitBrainWarnings[provider] != nil
             || (snapshot.providerErrors[provider]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            || (provider == .codex && snapshot.desktopRestartAdvisories.contains(.codex))
+            || ((provider == .codex || provider == .antigravity) && snapshot.desktopRestartAdvisories.contains(provider))
             || activeAccount?.health == .degraded
             || activeAccount?.health == .rateLimited
             || (activeSnapshot?.partialError?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)

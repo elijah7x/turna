@@ -1443,6 +1443,13 @@ public final class TurnaRuntime {
             adoptAsActive: true,
             now: now
         )
+        if provider == .antigravity {
+            let syncedFingerprints = await antigravityAdapter.captureLiveFileFingerprints(for: upserted)
+            liveFileFingerprints[.antigravity] = syncedFingerprints
+            persistStateMutation(now: now) { doc in
+                doc.liveFileFingerprints[.antigravity] = syncedFingerprints
+            }
+        }
         triggerManualRefresh(providers: [provider])
         return upserted
     }
@@ -4428,77 +4435,116 @@ public final class TurnaRuntime {
         adoptAsActive: Bool,
         now: Date
     ) async throws -> AccountProfile {
-        await persistenceTask?.value
-        let existingDoc = try await stateStore.loadAccounts()
-        let existingState = try await stateStore.loadState()
         let provider = candidate.profile.provider
-        let wasPreviouslyEmpty = !existingDoc.accounts.contains(where: { $0.provider == provider })
+        let stateStore = self.stateStore
+        let keychain = self.keychain
+        let deletedBeforeImport = deletedAccountIDs
 
-        let merged = try await LegacyImportMerger.merge(
-            candidates: [candidate],
-            existingAccounts: existingDoc.accounts,
-            into: keychain,
-            now: now
-        )
+        struct SerializedImportOutcome: Sendable {
+            let resolvedAccount: AccountProfile
+            let savedAccountsDoc: AccountsDocument
+            let savedStateDoc: StateDocument
+            let wasPreviouslyEmpty: Bool
+            let didAdoptLiveActiveSource: Bool
+            let shouldSetActive: Bool
+            let wasAutoPausedForSplitBrain: Bool
+        }
 
-        let targetKey = candidate.profile.deduplicationKey
-        let resolvedAccount = merged.accounts.first(where: { $0.deduplicationKey == targetKey })
-            ?? merged.accounts.first(where: { LegacyImportMerger.matchesExistingAccount(candidate.profile, in: [$0]) })
-            ?? merged.accounts.first(where: { $0.id == candidate.profile.id })
-            ?? candidate.profile
+        let outcome = try await runSerializedPersistence { () async throws -> SerializedImportOutcome in
+            let existingDoc = try await stateStore.loadAccounts()
+            let existingState = try await stateStore.loadState()
+            let wasPreviouslyEmpty = !existingDoc.accounts.contains(where: { $0.provider == provider })
 
-        var nextAccounts = merged.accounts
-        var nextActiveIDs = existingState.activeAccountIDs
-        var nextPolicies = existingState.policies
-        let didAdoptLiveActiveSource = adoptAsActive || candidate.isCurrentlyActiveInSource
-        let hasSplitBrainState = splitBrainAutoPausedProviders.contains(provider)
-            || existingState.splitBrainAutoPausedProviders.contains(provider)
-            || snapshot.splitBrainWarnings[provider] != nil
-        let shouldSetActive = adoptAsActive
-            || (candidate.isCurrentlyActiveInSource && (nextActiveIDs[resolvedAccount.provider] == nil || hasSplitBrainState))
+            let merged = try await LegacyImportMerger.merge(
+                candidates: [candidate],
+                existingAccounts: existingDoc.accounts,
+                into: keychain,
+                now: now
+            )
 
-        if shouldSetActive {
-            nextActiveIDs[resolvedAccount.provider] = resolvedAccount.id
-            for idx in nextAccounts.indices where nextAccounts[idx].provider == resolvedAccount.provider {
-                if nextAccounts[idx].id == resolvedAccount.id {
-                    if nextAccounts[idx].isEnabled && !nextAccounts[idx].isQuarantined(at: now) {
-                        nextAccounts[idx].health = .active
+            let targetKey = candidate.profile.deduplicationKey
+            let resolvedAccount = merged.accounts.first(where: { $0.deduplicationKey == targetKey })
+                ?? merged.accounts.first(where: { LegacyImportMerger.matchesExistingAccount(candidate.profile, in: [$0]) })
+                ?? merged.accounts.first(where: { $0.id == candidate.profile.id })
+                ?? candidate.profile
+
+            var nextAccounts = merged.accounts
+            var nextActiveIDs = existingState.activeAccountIDs
+            var nextPolicies = existingState.policies
+            let didAdoptLiveActiveSource = adoptAsActive || candidate.isCurrentlyActiveInSource
+            let runtimeSplitBrain = await MainActor.run {
+                (
+                    isPaused: self.splitBrainAutoPausedProviders.contains(provider),
+                    hasWarning: self.snapshot.splitBrainWarnings[provider] != nil
+                )
+            }
+            let hasSplitBrainState = runtimeSplitBrain.isPaused
+                || existingState.splitBrainAutoPausedProviders.contains(provider)
+                || runtimeSplitBrain.hasWarning
+            let shouldSetActive = adoptAsActive
+                || (candidate.isCurrentlyActiveInSource && (nextActiveIDs[resolvedAccount.provider] == nil || hasSplitBrainState))
+
+            if shouldSetActive {
+                nextActiveIDs[resolvedAccount.provider] = resolvedAccount.id
+                for idx in nextAccounts.indices where nextAccounts[idx].provider == resolvedAccount.provider {
+                    if nextAccounts[idx].id == resolvedAccount.id {
+                        if nextAccounts[idx].isEnabled && !nextAccounts[idx].isQuarantined(at: now) {
+                            nextAccounts[idx].health = .active
+                        }
+                    } else if nextAccounts[idx].health == .active {
+                        nextAccounts[idx].health = .ready
                     }
-                } else if nextAccounts[idx].health == .active {
-                    nextAccounts[idx].health = .ready
                 }
             }
-        }
 
-        let wasAutoPausedForSplitBrain = didAdoptLiveActiveSource
-            && ((splitBrainAutoPausedProviders.remove(provider) != nil)
-                || existingState.splitBrainAutoPausedProviders.contains(provider))
+            let wasAutoPausedForSplitBrain = didAdoptLiveActiveSource
+                && (runtimeSplitBrain.isPaused || existingState.splitBrainAutoPausedProviders.contains(provider))
 
-        if wasPreviouslyEmpty || wasAutoPausedForSplitBrain {
-            var policy = nextPolicies[provider] ?? .default
-            policy.isEnabled = true
-            nextPolicies[provider] = policy
-        }
-
-        let accountsToSave = nextAccounts
-        let activeIDsToSave = nextActiveIDs
-        let policiesToSave = nextPolicies
-
-        let savedAccountsDoc = try await stateStore.updateAccounts(now: now) { doc in
-            doc.accounts = accountsToSave
-        }
-        let savedStateDoc = try await stateStore.updateState(now: now) { doc in
-            doc.activeAccountIDs = activeIDsToSave
-            doc.policies = policiesToSave
-            if didAdoptLiveActiveSource || wasPreviouslyEmpty {
-                doc.liveFileFingerprints.removeValue(forKey: provider)
+            if wasPreviouslyEmpty || wasAutoPausedForSplitBrain {
+                var policy = nextPolicies[provider] ?? .default
+                policy.isEnabled = true
+                nextPolicies[provider] = policy
             }
-            if wasAutoPausedForSplitBrain {
-                doc.splitBrainAutoPausedProviders.remove(provider)
+
+            let accountsToSave = nextAccounts
+            let activeIDsToSave = nextActiveIDs
+            let policiesToSave = nextPolicies
+
+            let savedAccountsDoc = try await stateStore.updateAccounts(now: now) { doc in
+                doc.accounts = accountsToSave
             }
+            let savedStateDoc = try await stateStore.updateState(now: now) { doc in
+                doc.activeAccountIDs = activeIDsToSave
+                doc.policies = policiesToSave
+                if didAdoptLiveActiveSource || wasPreviouslyEmpty {
+                    doc.liveFileFingerprints.removeValue(forKey: provider)
+                }
+                if wasAutoPausedForSplitBrain {
+                    doc.splitBrainAutoPausedProviders.remove(provider)
+                }
+            }
+
+            return SerializedImportOutcome(
+                resolvedAccount: resolvedAccount,
+                savedAccountsDoc: savedAccountsDoc,
+                savedStateDoc: savedStateDoc,
+                wasPreviouslyEmpty: wasPreviouslyEmpty,
+                didAdoptLiveActiveSource: didAdoptLiveActiveSource,
+                shouldSetActive: shouldSetActive,
+                wasAutoPausedForSplitBrain: wasAutoPausedForSplitBrain
+            )
         }
+
+        let resolvedAccount = outcome.resolvedAccount
+        let savedAccountsDoc = outcome.savedAccountsDoc
+        let savedStateDoc = outcome.savedStateDoc
+        let wasPreviouslyEmpty = outcome.wasPreviouslyEmpty
+        let didAdoptLiveActiveSource = outcome.didAdoptLiveActiveSource
+        let shouldSetActive = outcome.shouldSetActive
+        let wasAutoPausedForSplitBrain = outcome.wasAutoPausedForSplitBrain
 
         if wasAutoPausedForSplitBrain {
+            splitBrainAutoPausedProviders.remove(provider)
             let currentNoReturn = await autoSwitchEngine.allNoReturnRecords()
             await autoSwitchEngine.restore(
                 noReturnRecords: currentNoReturn,
@@ -4517,18 +4563,25 @@ public final class TurnaRuntime {
             liveFileFingerprints.removeValue(forKey: provider)
         }
         accountBackoffs.removeValue(forKey: resolvedAccount.id)
-        clearDeletedAccountMark(for: resolvedAccount.id)
+
+        let newlyDeletedDuringImport = deletedAccountIDs.subtracting(deletedBeforeImport)
+        if !newlyDeletedDuringImport.contains(resolvedAccount.id) {
+            clearDeletedAccountMark(for: resolvedAccount.id)
+        }
         if resolvedAccount.provider == .antigravity {
             await antigravityAdapter.purgeCachedState(for: resolvedAccount.id)
         }
 
+        let visibleAccounts = savedAccountsDoc.accounts.filter { !newlyDeletedDuringImport.contains($0.id) }
+        let visibleActiveIDs = savedStateDoc.activeAccountIDs.filter { !newlyDeletedDuringImport.contains($0.value) }
+
         if shouldSetActive {
-            switchCoordinator.synchronizeCommittedActiveAccountIDs(savedStateDoc.activeAccountIDs)
+            switchCoordinator.synchronizeCommittedActiveAccountIDs(visibleActiveIDs)
         }
 
         updateSnapshot { next in
-            next.accounts = savedAccountsDoc.accounts
-            next.committedActiveAccountIDs = savedStateDoc.activeAccountIDs
+            next.accounts = visibleAccounts
+            next.committedActiveAccountIDs = visibleActiveIDs
             next.activeAccountIDs = switchCoordinator.displayedActiveAccountIDs
             next.policies = savedStateDoc.policies
             next.providerErrors.removeValue(forKey: resolvedAccount.provider)
@@ -4638,6 +4691,20 @@ public final class TurnaRuntime {
         }
         persistenceTask = task
         await task.value
+    }
+
+    private func runSerializedPersistence<T: Sendable>(
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let previous = persistenceTask
+        let task = Task<T, Error>(priority: .utility) {
+            await previous?.value
+            return try await operation()
+        }
+        persistenceTask = Task<Void, Never>(priority: .utility) {
+            _ = try? await task.value
+        }
+        return try await task.value
     }
 
     private func isAccountInBackoff(_ accountID: AccountID, at now: Date) -> Bool {

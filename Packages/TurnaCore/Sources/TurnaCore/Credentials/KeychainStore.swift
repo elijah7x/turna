@@ -9,6 +9,7 @@ public enum TurnaKeychainConstants: Sendable {
     public static let claudeSwapService = "claude-swap"
     public static let antigravityService = "gemini"
     public static let antigravityAccount = "antigravity"
+    public static let antigravityUnifiedAccount = "antigravity-unified"
 }
 
 // MARK: - Typed Credential Payloads

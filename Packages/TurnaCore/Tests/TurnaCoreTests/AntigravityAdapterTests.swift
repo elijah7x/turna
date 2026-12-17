@@ -43,6 +43,7 @@ private actor MockAgySubprocessRunner: SubprocessRunning {
     private var psOutput: String
     private var failFindPasswordExitCode: Int32?
     private var failAddPasswordOnCallNumbers: Set<Int> = []
+    private var failDeleteAccounts: Set<String> = []
     private var addPasswordCallCount: Int = 0
     private var recorded: [SubprocessRequest] = []
 
@@ -66,6 +67,10 @@ private actor MockAgySubprocessRunner: SubprocessRunning {
 
     func setFailAddPasswordOnCallNumbers(_ calls: Set<Int>) {
         failAddPasswordOnCallNumbers = calls
+    }
+
+    func setFailDeleteAccounts(_ accounts: Set<String>) {
+        failDeleteAccounts = accounts
     }
 
     func currentAddPasswordCallCount() -> Int {
@@ -107,6 +112,9 @@ private actor MockAgySubprocessRunner: SubprocessRunning {
             return SubprocessResult(exitCode: 44, stderr: Data("The specified item could not be found in the keychain.".utf8))
         }
         if line.hasPrefix("delete-generic-password") {
+            if failDeleteAccounts.contains(Self.quotedFlag("-a", in: line) ?? "") {
+                return SubprocessResult(exitCode: 50, stderr: Data("injected delete-generic-password failure".utf8))
+            }
             keychainItems.removeValue(forKey: key)
             return SubprocessResult(exitCode: 0)
         }
@@ -583,7 +591,7 @@ struct AntigravityAdapterTests {
 
         // Atomic switch Alice -> Bob (writes jetski-standalone-oauth-token unconditionally).
         let result = try await adapter.performAtomicSwitch(to: bob, knownAccounts: [alice, bob], now: now)
-        #expect(!result.requiresDesktopRestartAdvisory)
+        #expect(result.requiresDesktopRestartAdvisory)
         #expect(result.liveFileFingerprints.count == 5)
 
         let subReqs = await subprocessMock.requests()
@@ -661,6 +669,802 @@ struct AntigravityAdapterTests {
         let rolledBackGoogle = try JSONSerialization.jsonObject(with: Data(contentsOf: env.googleAccountsURL)) as? [String: Any]
         #expect(rolledBackGoogle?["active"] as? String == "bob@example.test")
         #expect(try String(contentsOf: env.agyOAuthTokenURL, encoding: .utf8).contains("SYNTHETIC_BOB_ACCESS"))
+    }
+
+    @Test("performAtomicSwitch returns requiresDesktopRestartAdvisory == false when no agy processes are running")
+    func atomicSwitchWithoutRunningAgyProcessesSkipsRestartAdvisory() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let env = AntigravityEnvironment.sandbox(rootDirectory: root)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let keychain = InMemoryKeychainStore()
+        let fileStore = AtomicFileStore()
+        let aliceDevice = AntigravityDeviceProfile(
+            machineId: String(repeating: "a", count: 64),
+            macMachineId: String(repeating: "b", count: 64),
+            devDeviceId: "11111111-1111-4111-8111-111111111111",
+            sqmId: "{11111111-1111-4111-8111-111111111111}",
+            serviceMachineId: "22222222-2222-4222-8222-222222222222"
+        )
+        let bobDevice = AntigravityDeviceProfile(
+            machineId: String(repeating: "c", count: 64),
+            macMachineId: String(repeating: "d", count: 64),
+            devDeviceId: "33333333-3333-4333-8333-333333333333",
+            sqmId: "{33333333-3333-4333-8333-333333333333}",
+            serviceMachineId: "44444444-4444-4444-8444-444444444444"
+        )
+
+        try fileStore.writeData(try jsonData(["active": "alice@example.test", "old": []]), to: env.googleAccountsURL)
+        try fileStore.writeData(try jsonData([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_LIVE_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_R",
+                "token_type": "Bearer",
+                "expiry": now.addingTimeInterval(3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ]), to: env.agyOAuthTokenURL)
+        try fileStore.writeData(try jsonData([
+            "telemetry.machineId": aliceDevice.machineId,
+            "telemetry.macMachineId": aliceDevice.macMachineId,
+            "telemetry.devDeviceId": aliceDevice.devDeviceId,
+            "telemetry.sqmId": aliceDevice.sqmId,
+            "storage.serviceMachineId": aliceDevice.serviceMachineId,
+        ]), to: env.storageJSONURL)
+
+        let alice = makeProfile(id: "agy-noprocess-alice", email: "alice@example.test", clientKey: .enterprise, deviceProfile: aliceDevice, expiresAt: now.addingTimeInterval(3600))
+        let bob = makeProfile(id: "agy-noprocess-bob", email: "bob@example.test", clientKey: .gcp, deviceProfile: bobDevice, expiresAt: now.addingTimeInterval(3600))
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_ALICE_LIVE_ACCESS", refreshToken: "SYNTHETIC_ALICE_R", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_enterprise")), slotID: alice.credentialSlotID)
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_BOB_ACCESS", refreshToken: "SYNTHETIC_BOB_R", idToken: "SYNTHETIC_BOB_ID", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_gcp")), slotID: bob.credentialSlotID)
+
+        let subprocessMock = MockAgySubprocessRunner(psOutput: "")
+        let adapter = AntigravityAdapter(environment: env, keychainStore: keychain, fileStore: fileStore, subprocessRunner: subprocessMock, logger: TurnaLogger(logFileURL: nil), clock: { now })
+
+        let result = try await adapter.performAtomicSwitch(to: bob, knownAccounts: [alice, bob], now: now)
+        #expect(!result.requiresDesktopRestartAdvisory)
+        let psRequests = (await subprocessMock.requests()).filter { $0.executablePath == "/bin/ps" }
+        #expect(!psRequests.isEmpty)
+    }
+
+    @Test("performAtomicSwitch clears keyring and CLI unified session artifacts, deletes gemini/antigravity-unified, and rollbackLiveState restores removed files")
+    func atomicSwitchClearsUnifiedSessionArtifactsAndRollbackRestoresFiles() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(TurnaKeychainConstants.antigravityUnifiedAccount == "antigravity-unified")
+        #expect(AntigravityAdapter.unifiedSessionExternalLabel == "agy-unified-session")
+
+        let env = AntigravityEnvironment.sandbox(rootDirectory: root)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let keychain = InMemoryKeychainStore()
+        let fileStore = AtomicFileStore()
+        let expiryISO = now.addingTimeInterval(3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let aliceDevice = AntigravityDeviceProfile(
+            machineId: String(repeating: "a", count: 64),
+            macMachineId: String(repeating: "b", count: 64),
+            devDeviceId: "11111111-1111-4111-8111-111111111111",
+            sqmId: "{11111111-1111-4111-8111-111111111111}",
+            serviceMachineId: "22222222-2222-4222-8222-222222222222"
+        )
+        let bobDevice = AntigravityDeviceProfile(
+            machineId: String(repeating: "c", count: 64),
+            macMachineId: String(repeating: "d", count: 64),
+            devDeviceId: "33333333-3333-4333-8333-333333333333",
+            sqmId: "{33333333-3333-4333-8333-333333333333}",
+            serviceMachineId: "44444444-4444-4444-8444-444444444444"
+        )
+
+        try fileStore.writeData(try jsonData(["active": "alice@example.test", "old": []]), to: env.googleAccountsURL)
+        try fileStore.writeData(try jsonData([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_LIVE_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_R",
+                "token_type": "Bearer",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ]), to: env.agyOAuthTokenURL)
+        try fileStore.writeData(try jsonData([
+            "telemetry.machineId": aliceDevice.machineId,
+            "telemetry.macMachineId": aliceDevice.macMachineId,
+            "telemetry.devDeviceId": aliceDevice.devDeviceId,
+            "telemetry.sqmId": aliceDevice.sqmId,
+            "storage.serviceMachineId": aliceDevice.serviceMachineId,
+        ]), to: env.storageJSONURL)
+
+        let keyringFlagData = Data("1\n".utf8)
+        let cliFlagData = Data("1\n".utf8)
+        let unifiedTokenData = try jsonData([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_UNIFIED_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_UNIFIED_R",
+                "token_type": "Bearer",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ])
+        try fileStore.writeData(keyringFlagData, to: env.agyKeyringUnifiedSessionFlagURL)
+        try fileStore.writeData(cliFlagData, to: env.agyUnifiedSessionFlagURL)
+        try fileStore.writeData(unifiedTokenData, to: env.agyUnifiedOAuthTokenURL)
+        #expect(env.hasActiveUnifiedSessionFlag)
+
+        let aliceLiveKeychainPayload = try encodeGoKeyringBase64JSON([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_LIVE_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_R",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ])
+        let unifiedKeychainPayload = try encodeGoKeyringBase64JSON([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_UNIFIED_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_UNIFIED_R",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ])
+        let subprocessMock = MockAgySubprocessRunner(
+            initialKeychain: [
+                "\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityAccount)": aliceLiveKeychainPayload,
+                "\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityUnifiedAccount)": unifiedKeychainPayload,
+            ],
+            psOutput: ""
+        )
+        let alice = makeProfile(id: "agy-unified-switch-alice", email: "alice@example.test", clientKey: .enterprise, deviceProfile: aliceDevice, expiresAt: now.addingTimeInterval(3600))
+        let bob = makeProfile(id: "agy-unified-switch-bob", email: "bob@example.test", clientKey: .gcp, deviceProfile: bobDevice, expiresAt: now.addingTimeInterval(3600))
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_ALICE_LIVE_ACCESS", refreshToken: "SYNTHETIC_ALICE_R", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_enterprise")), slotID: alice.credentialSlotID)
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_BOB_ACCESS", refreshToken: "SYNTHETIC_BOB_R", idToken: "SYNTHETIC_BOB_ID", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_gcp")), slotID: bob.credentialSlotID)
+        let adapter = AntigravityAdapter(environment: env, keychainStore: keychain, fileStore: fileStore, subprocessRunner: subprocessMock, logger: TurnaLogger(logFileURL: nil), clock: { now })
+
+        let result = try await adapter.performAtomicSwitch(to: bob, knownAccounts: [alice, bob], now: now)
+        #expect(!env.hasActiveUnifiedSessionFlag)
+        #expect(!FileManager.default.fileExists(atPath: env.agyKeyringUnifiedSessionFlagURL.path))
+        #expect(!FileManager.default.fileExists(atPath: env.agyUnifiedSessionFlagURL.path))
+        #expect(!FileManager.default.fileExists(atPath: env.agyUnifiedOAuthTokenURL.path))
+        #expect(await subprocessMock.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityUnifiedAccount) == nil)
+        let bobKeychain = try #require(await subprocessMock.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityAccount))
+        let bobKeychainObj = try decodeGoKeyringBase64JSON(bobKeychain)
+        #expect((bobKeychainObj["token"] as? [String: Any])?["access_token"] as? String == "SYNTHETIC_BOB_ACCESS")
+        #expect(result.liveFileFingerprints[env.agyKeyringUnifiedSessionFlagURL.standardizedFileURL.path] == nil)
+        #expect(result.liveFileFingerprints[env.agyUnifiedOAuthTokenURL.standardizedFileURL.path] == nil)
+
+        try await result.rollbackLiveState?()
+        #expect(env.hasActiveUnifiedSessionFlag)
+        #expect(try Data(contentsOf: env.agyKeyringUnifiedSessionFlagURL) == keyringFlagData)
+        #expect(try Data(contentsOf: env.agyUnifiedSessionFlagURL) == cliFlagData)
+        #expect(try Data(contentsOf: env.agyUnifiedOAuthTokenURL) == unifiedTokenData)
+        let rolledBackKeychain = try #require(await subprocessMock.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityAccount))
+        let rolledBackObj = try decodeGoKeyringBase64JSON(rolledBackKeychain)
+        #expect((rolledBackObj["token"] as? [String: Any])?["access_token"] as? String == "SYNTHETIC_ALICE_LIVE_ACCESS")
+        let rolledBackUnifiedKeychain = try #require(
+            await subprocessMock.keychainValue(
+                service: TurnaKeychainConstants.antigravityService,
+                account: TurnaKeychainConstants.antigravityUnifiedAccount
+            )
+        )
+        #expect(rolledBackUnifiedKeychain == unifiedKeychainPayload)
+    }
+
+    @Test("performAtomicSwitch preserves unmanaged unified Keychain account before clearing and aborts fail-closed when unified Keychain backup fails")
+    func atomicSwitchPreservesUnmanagedUnifiedAccountAndAbortsFailClosedOnBackupError() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let env = AntigravityEnvironment.sandbox(rootDirectory: root)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let keychain = InMemoryKeychainStore()
+        let fileStore = AtomicFileStore()
+        let expiryISO = now.addingTimeInterval(3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+
+        try fileStore.writeData(try jsonData(["active": "alice@example.test", "old": []]), to: env.googleAccountsURL)
+        try fileStore.writeData(try jsonData([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_LIVE_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_R",
+                "token_type": "Bearer",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ]), to: env.agyOAuthTokenURL)
+        try fileStore.writeData(Data(), to: env.agyKeyringUnifiedSessionFlagURL)
+
+        let unmanagedUnifiedPayload = try encodeGoKeyringBase64JSON([
+            "token": [
+                "access_token": "SYNTHETIC_UNMANAGED_UNIFIED_ACCESS",
+                "refresh_token": "SYNTHETIC_UNMANAGED_UNIFIED_R",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "unmanaged-unified@example.test",
+        ])
+
+        let alice = makeProfile(id: "agy-preserve-alice", email: "alice@example.test", clientKey: .enterprise, expiresAt: now.addingTimeInterval(3600))
+        let bob = makeProfile(id: "agy-preserve-bob", email: "bob@example.test", clientKey: .gcp, expiresAt: now.addingTimeInterval(3600))
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_ALICE_LIVE_ACCESS", refreshToken: "SYNTHETIC_ALICE_R", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_enterprise")), slotID: alice.credentialSlotID)
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_BOB_ACCESS", refreshToken: "SYNTHETIC_BOB_R", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_gcp")), slotID: bob.credentialSlotID)
+
+        // 1. Fail-closed when unified Keychain cannot be backed up before switch.
+        let unreadableRunner = MockAgySubprocessRunner(
+            initialKeychain: [
+                "\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityUnifiedAccount)": unmanagedUnifiedPayload,
+            ],
+            failFindPasswordExitCode: 36
+        )
+        let failClosedAdapter = AntigravityAdapter(
+            environment: env,
+            keychainStore: keychain,
+            fileStore: fileStore,
+            subprocessRunner: unreadableRunner,
+            logger: TurnaLogger(logFileURL: nil),
+            clock: { now }
+        )
+        do {
+            _ = try await failClosedAdapter.performAtomicSwitch(to: bob, knownAccounts: [alice, bob], now: now)
+            Issue.record("Expected fail-closed abort when unified Keychain cannot be read")
+        } catch let error as ProviderAdapterError {
+            guard case let .switchTransactionFailed(step, rolledBack, _) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(step == "save-before-switch")
+            #expect(rolledBack)
+        }
+        #expect(FileManager.default.fileExists(atPath: env.agyKeyringUnifiedSessionFlagURL.path))
+        #expect(await unreadableRunner.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityUnifiedAccount) == unmanagedUnifiedPayload)
+
+        // 2. Readable unified Keychain preserves unmanaged account into vault & newlyDetectedAccounts before clearing.
+        let readableRunner = MockAgySubprocessRunner(
+            initialKeychain: [
+                "\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityUnifiedAccount)": unmanagedUnifiedPayload,
+            ]
+        )
+        let adapter = AntigravityAdapter(
+            environment: env,
+            keychainStore: keychain,
+            fileStore: fileStore,
+            subprocessRunner: readableRunner,
+            logger: TurnaLogger(logFileURL: nil),
+            clock: { now }
+        )
+        let result = try await adapter.performAtomicSwitch(to: bob, knownAccounts: [alice, bob], now: now)
+        let detected = try #require(result.newlyDetectedAccounts.first { $0.email == "unmanaged-unified@example.test" })
+        if case let .antigravity(savedCreds)? = try await keychain.readCredentials(slotID: detected.credentialSlotID) {
+            #expect(savedCreds.accessToken == "SYNTHETIC_UNMANAGED_UNIFIED_ACCESS")
+            #expect(savedCreds.refreshToken == "SYNTHETIC_UNMANAGED_UNIFIED_R")
+        } else {
+            Issue.record("Expected unmanaged unified credentials saved to vault before deleting unified Keychain")
+        }
+        #expect(!FileManager.default.fileExists(atPath: env.agyKeyringUnifiedSessionFlagURL.path))
+        #expect(await readableRunner.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityUnifiedAccount) == nil)
+    }
+
+    @Test("performAtomicSwitch rolls back removed unified disk files and gemini/antigravity when clearing gemini/antigravity-unified Keychain fails")
+    func atomicSwitchRollsBackUnifiedDiskFilesWhenClearingUnifiedKeychainFails() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let env = AntigravityEnvironment.sandbox(rootDirectory: root)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let keychain = InMemoryKeychainStore()
+        let fileStore = AtomicFileStore()
+        let expiryISO = now.addingTimeInterval(3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let aliceDevice = AntigravityDeviceProfile(
+            machineId: String(repeating: "a", count: 64),
+            macMachineId: String(repeating: "b", count: 64),
+            devDeviceId: "11111111-1111-4111-8111-111111111111",
+            sqmId: "{11111111-1111-4111-8111-111111111111}",
+            serviceMachineId: "22222222-2222-4222-8222-222222222222"
+        )
+        let bobDevice = AntigravityDeviceProfile(
+            machineId: String(repeating: "c", count: 64),
+            macMachineId: String(repeating: "d", count: 64),
+            devDeviceId: "33333333-3333-4333-8333-333333333333",
+            sqmId: "{33333333-3333-4333-8333-333333333333}",
+            serviceMachineId: "44444444-4444-4444-8444-444444444444"
+        )
+
+        try fileStore.writeData(try jsonData(["active": "alice@example.test", "old": []]), to: env.googleAccountsURL)
+        try fileStore.writeData(try jsonData([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_LIVE_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_R",
+                "token_type": "Bearer",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ]), to: env.agyOAuthTokenURL)
+        try fileStore.writeData(try jsonData([
+            "telemetry.machineId": aliceDevice.machineId,
+            "telemetry.macMachineId": aliceDevice.macMachineId,
+            "telemetry.devDeviceId": aliceDevice.devDeviceId,
+            "telemetry.sqmId": aliceDevice.sqmId,
+            "storage.serviceMachineId": aliceDevice.serviceMachineId,
+        ]), to: env.storageJSONURL)
+
+        let keyringFlagData = Data("1\n".utf8)
+        let cliFlagData = Data("1\n".utf8)
+        let unifiedTokenData = try jsonData([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_UNIFIED_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_UNIFIED_R",
+                "token_type": "Bearer",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ])
+        try fileStore.writeData(keyringFlagData, to: env.agyKeyringUnifiedSessionFlagURL)
+        try fileStore.writeData(cliFlagData, to: env.agyUnifiedSessionFlagURL)
+        try fileStore.writeData(unifiedTokenData, to: env.agyUnifiedOAuthTokenURL)
+        #expect(env.hasActiveUnifiedSessionFlag)
+
+        let aliceLiveKeychainPayload = try encodeGoKeyringBase64JSON([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_LIVE_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_R",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ])
+        let unifiedKeychainPayload = try encodeGoKeyringBase64JSON([
+            "token": [
+                "access_token": "SYNTHETIC_ALICE_UNIFIED_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_UNIFIED_R",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "alice@example.test",
+        ])
+        let subprocessMock = MockAgySubprocessRunner(
+            initialKeychain: [
+                "\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityAccount)": aliceLiveKeychainPayload,
+                "\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityUnifiedAccount)": unifiedKeychainPayload,
+            ],
+            psOutput: ""
+        )
+        await subprocessMock.setFailDeleteAccounts([TurnaKeychainConstants.antigravityUnifiedAccount])
+
+        let alice = makeProfile(id: "agy-unified-fail-alice", email: "alice@example.test", clientKey: .enterprise, deviceProfile: aliceDevice, expiresAt: now.addingTimeInterval(3600))
+        let bob = makeProfile(id: "agy-unified-fail-bob", email: "bob@example.test", clientKey: .gcp, deviceProfile: bobDevice, expiresAt: now.addingTimeInterval(3600))
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_ALICE_LIVE_ACCESS", refreshToken: "SYNTHETIC_ALICE_R", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_enterprise")), slotID: alice.credentialSlotID)
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_BOB_ACCESS", refreshToken: "SYNTHETIC_BOB_R", idToken: "SYNTHETIC_BOB_ID", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_gcp")), slotID: bob.credentialSlotID)
+        let adapter = AntigravityAdapter(environment: env, keychainStore: keychain, fileStore: fileStore, subprocessRunner: subprocessMock, logger: TurnaLogger(logFileURL: nil), clock: { now })
+
+        var sawRolledBackFailure = false
+        do {
+            _ = try await adapter.performAtomicSwitch(to: bob, knownAccounts: [alice, bob], now: now)
+            Issue.record("Expected clearing gemini/antigravity-unified to fail the atomic switch")
+        } catch let error as ProviderAdapterError {
+            if case let .switchTransactionFailed(_, rolledBack, _) = error {
+                sawRolledBackFailure = true
+                #expect(rolledBack)
+            } else {
+                Issue.record("Unexpected error: \(error)")
+            }
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+        #expect(sawRolledBackFailure)
+
+        #expect(try Data(contentsOf: env.agyKeyringUnifiedSessionFlagURL) == keyringFlagData)
+        #expect(try Data(contentsOf: env.agyUnifiedSessionFlagURL) == cliFlagData)
+        #expect(try Data(contentsOf: env.agyUnifiedOAuthTokenURL) == unifiedTokenData)
+        #expect(try String(contentsOf: env.agyOAuthTokenURL, encoding: .utf8).contains("SYNTHETIC_ALICE_LIVE_ACCESS"))
+        let restoredKeychain = try #require(await subprocessMock.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityAccount))
+        let restoredObj = try decodeGoKeyringBase64JSON(restoredKeychain)
+        #expect((restoredObj["token"] as? [String: Any])?["access_token"] as? String == "SYNTHETIC_ALICE_LIVE_ACCESS")
+        #expect(await subprocessMock.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityUnifiedAccount) == unifiedKeychainPayload)
+
+        let securityCommands = (await subprocessMock.requests())
+            .filter { $0.executablePath == "/usr/bin/security" }
+            .map { String(decoding: $0.stdinData ?? Data(), as: UTF8.self) }
+        #expect(securityCommands.contains {
+            $0.hasPrefix("delete-generic-password")
+                && $0.contains("-a \"\(TurnaKeychainConstants.antigravityUnifiedAccount)\"")
+        })
+    }
+
+    @Test("observeExternalLiveState detects keyring unified session flag even when all legacy files and recorded fingerprints match while expectedActive is set")
+    func observeExternalLiveStateDetectsKeyringUnifiedSessionFlag() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let env = AntigravityEnvironment.sandbox(rootDirectory: root)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let keychain = InMemoryKeychainStore()
+        let fileStore = AtomicFileStore()
+        let expiryISO = now.addingTimeInterval(3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+
+        let legacyFiles: [URL: Data] = [
+            env.googleAccountsURL: try jsonData(["active": "alice@example.test", "old": []]),
+            env.agyOAuthTokenURL: try jsonData([
+                "token": [
+                    "access_token": "SYNTHETIC_ALICE_ACCESS",
+                    "refresh_token": "SYNTHETIC_ALICE_R",
+                    "token_type": "Bearer",
+                    "expiry": expiryISO,
+                    "expires_in": 3600,
+                ],
+                "auth_method": "consumer",
+                "id_token_email": "alice@example.test",
+            ]),
+            env.oauthCredsURL: try jsonData([
+                "access_token": "SYNTHETIC_ALICE_ACCESS",
+                "refresh_token": "SYNTHETIC_ALICE_R",
+                "token_type": "Bearer",
+                "expiry_date": Int64(now.addingTimeInterval(3600).timeIntervalSince1970 * 1000),
+            ]),
+            env.jetskiStandaloneOAuthTokenURL: try jsonData([
+                "token": [
+                    "access_token": "SYNTHETIC_ALICE_ACCESS",
+                    "refresh_token": "SYNTHETIC_ALICE_R",
+                    "token_type": "Bearer",
+                    "expiry": expiryISO,
+                    "expires_in": 3600,
+                ],
+                "auth_method": "consumer",
+                "id_token_email": "alice@example.test",
+            ]),
+            env.legacyAgyOAuthTokenURL: try jsonData([
+                "token": [
+                    "access_token": "SYNTHETIC_ALICE_ACCESS",
+                    "refresh_token": "SYNTHETIC_ALICE_R",
+                    "token_type": "Bearer",
+                    "expiry": expiryISO,
+                    "expires_in": 3600,
+                ],
+                "auth_method": "consumer",
+                "id_token_email": "alice@example.test",
+            ]),
+            env.storageJSONURL: try jsonData([
+                "telemetry.machineId": String(repeating: "a", count: 64),
+                "telemetry.macMachineId": String(repeating: "b", count: 64),
+                "telemetry.devDeviceId": "11111111-1111-4111-8111-111111111111",
+                "telemetry.sqmId": "{11111111-1111-4111-8111-111111111111}",
+                "storage.serviceMachineId": "22222222-2222-4222-8222-222222222222",
+            ]),
+        ]
+        for (url, data) in legacyFiles {
+            try fileStore.writeData(data, to: url)
+        }
+        try fileStore.writeData(Data("1\n".utf8), to: env.agyKeyringUnifiedSessionFlagURL)
+        #expect(env.hasActiveUnifiedSessionFlag)
+        try fileStore.writeData(try jsonData([
+            "token": [
+                "access_token": "SYNTHETIC_UNIFIED_ACCESS",
+                "refresh_token": "SYNTHETIC_UNIFIED_R",
+                "token_type": "Bearer",
+                "expiry": expiryISO,
+                "expires_in": 3600,
+            ],
+            "auth_method": "consumer",
+            "id_token_email": "unified@example.test",
+        ]), to: env.agyUnifiedOAuthTokenURL)
+
+        let alice = makeProfile(id: "agy-unified-obs-alice", email: "alice@example.test", clientKey: .enterprise, expiresAt: now.addingTimeInterval(3600))
+        try await keychain.writeCredentials(.antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_ALICE_ACCESS", refreshToken: "SYNTHETIC_ALICE_R", expiresAt: now.addingTimeInterval(3600), oauthClientKey: "antigravity_enterprise")), slotID: alice.credentialSlotID)
+
+        let adapter = AntigravityAdapter(environment: env, keychainStore: keychain, fileStore: fileStore, subprocessRunner: MockAgySubprocessRunner(), logger: TurnaLogger(logFileURL: nil), clock: { now })
+        let trackedURLs = [
+            env.agyOAuthTokenURL,
+            env.legacyAgyOAuthTokenURL,
+            env.googleAccountsURL,
+            env.oauthCredsURL,
+            env.jetskiStandaloneOAuthTokenURL,
+            env.storageJSONURL,
+            env.agyKeyringUnifiedSessionFlagURL,
+            env.agyUnifiedSessionFlagURL,
+            env.agyUnifiedOAuthTokenURL,
+        ]
+        var matchingFingerprints: [String: FileFingerprint] = [:]
+        for url in trackedURLs {
+            if let fp = FileFingerprintHelper.fingerprint(for: url) {
+                matchingFingerprints[url.standardizedFileURL.path] = fp
+            }
+        }
+        #expect(matchingFingerprints[env.agyKeyringUnifiedSessionFlagURL.standardizedFileURL.path] != nil)
+
+        let obs = try await adapter.observeExternalLiveState(
+            expectedActive: alice,
+            knownAccounts: [alice],
+            recordedFingerprints: matchingFingerprints,
+            now: now
+        )
+        guard case let .switchedExternally(matchingAccountID, externalLabel, updatedFingerprints) = obs else {
+            Issue.record("Expected .switchedExternally for keyring unified session flag, got \(obs)")
+            return
+        }
+        #expect(matchingAccountID == nil)
+        #expect(externalLabel == AntigravityAdapter.unifiedSessionExternalLabel)
+        #expect(updatedFingerprints[env.agyKeyringUnifiedSessionFlagURL.standardizedFileURL.path] != nil)
+        for (url, data) in legacyFiles {
+            #expect(try Data(contentsOf: url) == data)
+        }
+
+        let nextObs = try await adapter.observeExternalLiveState(
+            expectedActive: nil,
+            knownAccounts: [alice],
+            recordedFingerprints: updatedFingerprints,
+            now: now.addingTimeInterval(60)
+        )
+        #expect(nextObs == .unchanged)
+
+        // After explicitly syncing/adopting the unified session as active (stamping fingerprints with expectedActive.deduplicationKey),
+        // observeExternalLiveState treats the unchanged unified session as steady rather than re-clearing active state.
+        let adoptedFingerprints = await adapter.captureLiveFileFingerprints(for: alice)
+        let syncedObs = try await adapter.observeExternalLiveState(
+            expectedActive: alice,
+            knownAccounts: [alice],
+            recordedFingerprints: adoptedFingerprints,
+            now: now.addingTimeInterval(120)
+        )
+        #expect(syncedObs == .unchanged)
+
+        // If the unified flag is subsequently modified externally, split-brain detection triggers again.
+        try fileStore.writeData(Data("2\n".utf8), to: env.agyKeyringUnifiedSessionFlagURL)
+        let changedUnifiedObs = try await adapter.observeExternalLiveState(
+            expectedActive: alice,
+            knownAccounts: [alice],
+            recordedFingerprints: adoptedFingerprints,
+            now: now.addingTimeInterval(180)
+        )
+        guard case let .switchedExternally(changedMatchID, changedLabel, _) = changedUnifiedObs else {
+            Issue.record("Expected .switchedExternally after unified flag changed externally, got \(changedUnifiedObs)")
+            return
+        }
+        #expect(changedMatchID == nil)
+        #expect(changedLabel == AntigravityAdapter.unifiedSessionExternalLabel)
+    }
+
+    @Test("Active refresh sync and stale-writeback healing do not overwrite live state when keyring unified session flag is present")
+    func activeRefreshAndStaleWritebackHealDoNotOverwriteUnifiedLiveState() async throws {
+        let root = try makeSandboxRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Part A: active refresh must not sync refreshed credentials into legacy live files while the keyring unified flag exists.
+        do {
+            let env = AntigravityEnvironment.sandbox(rootDirectory: root.appendingPathComponent("active-sync", isDirectory: true))
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let keychain = InMemoryKeychainStore()
+            let fileStore = AtomicFileStore()
+            let expiryISO = now.addingTimeInterval(120).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+
+            try fileStore.writeData(Data("1\n".utf8), to: env.agyKeyringUnifiedSessionFlagURL)
+            let liveFiles: [URL: Data] = [
+                env.googleAccountsURL: try jsonData(["active": "alice@example.test", "old": []]),
+                env.agyOAuthTokenURL: try jsonData([
+                    "token": [
+                        "access_token": "SYNTHETIC_ALICE_OLD_LIVE",
+                        "refresh_token": "SYNTHETIC_ALICE_R",
+                        "token_type": "Bearer",
+                        "expiry": expiryISO,
+                        "expires_in": 120,
+                    ],
+                    "auth_method": "consumer",
+                    "id_token_email": "alice@example.test",
+                ]),
+                env.oauthCredsURL: try jsonData([
+                    "access_token": "SYNTHETIC_ALICE_OLD_LIVE",
+                    "refresh_token": "SYNTHETIC_ALICE_R",
+                    "token_type": "Bearer",
+                    "expiry_date": Int64(now.addingTimeInterval(120).timeIntervalSince1970 * 1000),
+                ]),
+                env.jetskiStandaloneOAuthTokenURL: try jsonData([
+                    "token": [
+                        "access_token": "SYNTHETIC_ALICE_OLD_LIVE",
+                        "refresh_token": "SYNTHETIC_ALICE_R",
+                        "token_type": "Bearer",
+                        "expiry": expiryISO,
+                        "expires_in": 120,
+                    ],
+                    "auth_method": "consumer",
+                    "id_token_email": "alice@example.test",
+                ]),
+                env.agyUnifiedOAuthTokenURL: try jsonData([
+                    "token": [
+                        "access_token": "SYNTHETIC_UNIFIED_KEEP",
+                        "refresh_token": "SYNTHETIC_UNIFIED_R",
+                        "token_type": "Bearer",
+                        "expiry": expiryISO,
+                        "expires_in": 120,
+                    ],
+                    "auth_method": "consumer",
+                    "id_token_email": "alice@example.test",
+                ]),
+            ]
+            for (url, data) in liveFiles {
+                try fileStore.writeData(data, to: url)
+            }
+            let originalKeychainPayload = try encodeGoKeyringBase64JSON([
+                "token": [
+                    "access_token": "SYNTHETIC_ALICE_OLD_LIVE",
+                    "refresh_token": "SYNTHETIC_ALICE_R",
+                    "expiry": expiryISO,
+                ],
+                "auth_method": "consumer",
+                "id_token_email": "alice@example.test",
+            ])
+            let subprocessMock = MockAgySubprocessRunner(
+                initialKeychain: ["\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityAccount)": originalKeychainPayload]
+            )
+            let transport = MockHTTPTransport { request, _ in
+                if request.url == AntigravityProtocolConstants.googleTokenEndpoint {
+                    return HTTPResponse(statusCode: 200, body: Data(#"{"access_token":"SYNTHETIC_ALICE_REFRESHED_ACCESS","expires_in":3600,"token_type":"Bearer"}"#.utf8))
+                }
+                return HTTPResponse(statusCode: 500)
+            }
+            let alice = makeProfile(id: "agy-unified-sync-alice", email: "alice@example.test", clientKey: .enterprise, expiresAt: now.addingTimeInterval(120))
+            try await keychain.writeCredentials(
+                .antigravity(AntigravityOAuthCredentials(accessToken: "SYNTHETIC_ALICE_OLD_LIVE", refreshToken: "SYNTHETIC_ALICE_R", expiresAt: now.addingTimeInterval(120), oauthClientKey: "antigravity_enterprise")),
+                slotID: alice.credentialSlotID
+            )
+            let adapter = AntigravityAdapter(
+                environment: env,
+                keychainStore: keychain,
+                httpTransport: transport,
+                oauthClientProvider: makeSyntheticClientProvider(),
+                fileStore: fileStore,
+                subprocessRunner: subprocessMock,
+                logger: TurnaLogger(logFileURL: nil),
+                clock: { now }
+            )
+
+            let refreshed = try await adapter.refreshCredentialsIfNeeded(for: alice, isActive: true, force: true, now: now)
+            #expect(refreshed.tokenExpiresAt == now.addingTimeInterval(3600))
+            if case let .antigravity(vaultCreds)? = try await keychain.readCredentials(slotID: alice.credentialSlotID) {
+                #expect(vaultCreds.accessToken == "SYNTHETIC_ALICE_REFRESHED_ACCESS")
+            } else {
+                Issue.record("Expected refreshed vault credentials")
+            }
+            for (url, data) in liveFiles {
+                #expect(try Data(contentsOf: url) == data)
+            }
+            #expect(FileManager.default.fileExists(atPath: env.agyKeyringUnifiedSessionFlagURL.path))
+            let keychainAfter = await subprocessMock.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityAccount)
+            #expect(keychainAfter == originalKeychainPayload)
+        }
+
+        // Part B: unified flag prevents stale-writeback healing from overwriting live disk/Keychain state.
+        do {
+            let env = AntigravityEnvironment.sandbox(rootDirectory: root.appendingPathComponent("stale-heal", isDirectory: true))
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let keychain = InMemoryKeychainStore()
+            let fileStore = AtomicFileStore()
+            let aliceJWT = try makeSignedTestJWT(email: "alice@example.test", sub: "sub-alice")
+            let bobJWT = try makeSignedTestJWT(email: "bob@example.test", sub: "sub-bob")
+            let expiryISO = now.addingTimeInterval(3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+
+            try fileStore.writeData(Data("1\n".utf8), to: env.agyKeyringUnifiedSessionFlagURL)
+            try fileStore.writeData(try jsonData(["active": "bob@example.test", "old": []]), to: env.googleAccountsURL)
+            let staleAliceDiskData = try jsonData([
+                "token": [
+                    "access_token": "SYNTHETIC_ALICE_BG_REFRESHED",
+                    "refresh_token": "SYNTHETIC_ALICE_R",
+                    "token_type": "Bearer",
+                    "expiry": now.addingTimeInterval(7200).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                    "expires_in": 7200,
+                ],
+                "auth_method": "consumer",
+                "id_token_email": "alice@example.test",
+                "id_token": aliceJWT,
+            ])
+            try fileStore.writeData(staleAliceDiskData, to: env.agyOAuthTokenURL)
+            try fileStore.writeData(try jsonData([
+                "access_token": "SYNTHETIC_BOB_SIBLING_ACCESS",
+                "refresh_token": "SYNTHETIC_BOB_R",
+                "id_token": bobJWT,
+                "token_type": "Bearer",
+                "expiry_date": Int64(now.addingTimeInterval(3600).timeIntervalSince1970 * 1000),
+            ]), to: env.oauthCredsURL)
+            try fileStore.writeData(try jsonData([
+                "telemetry.machineId": String(repeating: "c", count: 64),
+                "telemetry.macMachineId": String(repeating: "d", count: 64),
+                "telemetry.devDeviceId": "33333333-3333-4333-8333-333333333333",
+                "telemetry.sqmId": "{33333333-3333-4333-8333-333333333333}",
+                "storage.serviceMachineId": "44444444-4444-4444-8444-444444444444",
+            ]), to: env.storageJSONURL)
+
+            let bobKeychainPayload = try encodeGoKeyringBase64JSON([
+                "token": [
+                    "access_token": "SYNTHETIC_BOB_LIVE_ACCESS",
+                    "refresh_token": "SYNTHETIC_BOB_R",
+                    "token_type": "Bearer",
+                    "expiry": expiryISO,
+                ],
+                "auth_method": "consumer",
+                "id_token_email": "bob@example.test",
+            ])
+            let subprocessMock = MockAgySubprocessRunner(
+                initialKeychain: ["\(TurnaKeychainConstants.antigravityService)::\(TurnaKeychainConstants.antigravityAccount)": bobKeychainPayload],
+                psOutput: "64856 /usr/local/bin/agy acp\n"
+            )
+            let alice = AccountProfile(
+                id: AccountID("agy-unified-heal-alice"),
+                provider: .antigravity,
+                label: "Alice",
+                email: "alice@example.test",
+                providerAccountID: "sub-alice",
+                oauthClientKey: .gcp,
+                health: .ready,
+                tokenExpiresAt: now.addingTimeInterval(1800)
+            )
+            let bob = AccountProfile(
+                id: AccountID("agy-unified-heal-bob"),
+                provider: .antigravity,
+                label: "Bob",
+                email: "bob@example.test",
+                providerAccountID: "sub-bob",
+                oauthClientKey: .enterprise,
+                health: .active,
+                tokenExpiresAt: now.addingTimeInterval(3600)
+            )
+            try await keychain.writeCredentials(
+                .antigravity(AntigravityOAuthCredentials(
+                    accessToken: "SYNTHETIC_ALICE_VAULT_ACCESS",
+                    refreshToken: "SYNTHETIC_ALICE_R",
+                    idToken: aliceJWT,
+                    expiresAt: now.addingTimeInterval(1800),
+                    oauthClientKey: AntigravityOAuthClientKey.gcp.rawValue,
+                    preSwitchLiveExpiresAt: now.addingTimeInterval(100)
+                )),
+                slotID: alice.credentialSlotID
+            )
+            try await keychain.writeCredentials(
+                .antigravity(AntigravityOAuthCredentials(
+                    accessToken: "SYNTHETIC_BOB_LIVE_ACCESS",
+                    refreshToken: "SYNTHETIC_BOB_R",
+                    idToken: bobJWT,
+                    expiresAt: now.addingTimeInterval(3600),
+                    oauthClientKey: AntigravityOAuthClientKey.enterprise.rawValue
+                )),
+                slotID: bob.credentialSlotID
+            )
+            let adapter = AntigravityAdapter(
+                environment: env,
+                keychainStore: keychain,
+                fileStore: fileStore,
+                subprocessRunner: subprocessMock,
+                logger: TurnaLogger(logFileURL: nil),
+                clock: { now }
+            )
+
+            let obs = try await adapter.observeExternalLiveState(
+                expectedActive: bob,
+                knownAccounts: [alice, bob],
+                recordedFingerprints: [:],
+                now: now
+            )
+            guard case let .switchedExternally(matchingAccountID, externalLabel, _) = obs else {
+                Issue.record("Expected .switchedExternally while unified session flag is present, got \(obs)")
+                return
+            }
+            #expect(matchingAccountID == nil)
+            #expect(externalLabel == AntigravityAdapter.unifiedSessionExternalLabel)
+            #expect(try Data(contentsOf: env.agyOAuthTokenURL) == staleAliceDiskData)
+            let keychainAfter = await subprocessMock.keychainValue(service: TurnaKeychainConstants.antigravityService, account: TurnaKeychainConstants.antigravityAccount)
+            #expect(keychainAfter == bobKeychainPayload)
+        }
     }
 
     @Test("AntigravityToolsImporter is strictly read-only, deduplicates, discards proxy fields, and flags missing client key")
@@ -8389,6 +9193,39 @@ struct AntigravityLoadCodeAssistSelfHealTests {
                     "paidTier": ["id": "ultra-tier", "name": "Ultra"],
                 ],
                 .ultra,
+                "ultra-tier"
+            ),
+            (
+                "agy-generic-paid-refined-by-g1tier-20x",
+                "SYNTHETIC_GENERIC_PAID_G1_20X",
+                [
+                    "cloudaicompanionProject": "proj-generic-g1-20x",
+                    "paidTier": ["id": "ultra-tier", "name": "Google AI Ultra"],
+                    "g1Tier": "g1-ultra-tier",
+                ],
+                .ultra20x,
+                "g1-ultra-tier"
+            ),
+            (
+                "agy-generic-paid-refined-by-g1tier-5x",
+                "SYNTHETIC_GENERIC_PAID_G1_5X",
+                [
+                    "cloudaicompanionProject": "proj-generic-g1-5x",
+                    "paidTier": ["id": "ultra-tier", "name": "Google AI Ultra"],
+                    "g1_tier": "g1-ultra-lite-tier",
+                    "currentTier": ["id": "free-tier", "name": "Free"],
+                ],
+                .ultra5x,
+                "g1-ultra-lite-tier"
+            ),
+            (
+                "agy-generic-paid-refined-by-name-20x",
+                "SYNTHETIC_GENERIC_PAID_NAME_20X",
+                [
+                    "cloudaicompanionProject": "proj-generic-name-20x",
+                    "paidTier": ["id": "ultra-tier", "name": "Google AI Ultra 20x"],
+                ],
+                .ultra20x,
                 "ultra-tier"
             ),
             (

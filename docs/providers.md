@@ -946,14 +946,23 @@ Antigravity 账号的额度按模型归属拆分为 **1P Gemini 池（`QuotaPool
      - 新登录账号若无既有 `device_profile`，首次纳管时一次性生成合规随机值并永久持久化到该账号，**禁止多个账号共享同一份设备指纹**；
    - 若 `storage.json` 所在父目录尚不存在，先创建目录再写入最小合法 JSON；修改采用同目录临时文件 + `fsync` + `rename` 原子替换。
 
-#### 4.3.3 进程安全铁律与 V1 范围边界
+6. **清理统一登录（Unified Login）残留产物与运行中会话提示**：
+   - `agy 1.5.30+` 在 unified login 模式下除文件模式的 `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session` 与 `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` 外，还会在 keyring 模式下使用 `~/.gemini/antigravity-unified-session` 标记文件与 macOS Keychain `gemini/antigravity-unified` 槽位；
+   - 原子切换持锁期间若检测到磁盘存在任一统一登录产物，须同步：
+     1. 先读取并备份 Keychain `gemini/antigravity-unified`（读取失败则 fail-closed 中止切换），若其对应的统一登录账号尚未纳管，先保存入 Turna 私有凭据库并随 `newlyDetectedAccounts` 返回（落库失败亦 fail-closed 中止），防止未导入账号凭据丢失；
+     2. 对全部统一登录磁盘产物（`~/.gemini/antigravity-unified-session`、`~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session`、`~/.gemini/antigravity-cli/antigravity-oauth-token-unified`）留存回滚快照后予以清理，并删除 Keychain `gemini/antigravity-unified`；若切换或后续状态持久化失败触发回滚，同时恢复统一登录磁盘文件与 Keychain `gemini/antigravity-unified` 条目；
+     3. 无统一登录磁盘产物时保持零 Keychain 解密读取，避免常规切号触发钥匙串弹窗；
+   - 切换提交完成后探测本机是否存在活跃的 `agy` / `agy acp` 进程：若存在，返回 `requiresDesktopRestartAdvisory = true` 供 UI 展示非破坏性可忽略提示，**绝不强杀或重启任何进程**。
 
-1. **默认绝不强杀运行中的 `agy acp` 进程**：
+#### 4.3.3 进程安全铁律、外部 Unified 脑裂监测与 V1 范围边界
+
+1. **默认绝不强杀运行中的 `agy` / `agy acp` 进程**：
    - Tivano 等工具常驻运行 `agy acp` 子进程执行长耗时后台任务；
-   - Turna 在自动切换与常规手动切换完成后，**严禁终止、重启或向任何 `agy` / `agy acp` 进程发送 `SIGTERM`/`SIGKILL`**；
+   - Turna 在自动切换与常规手动切换完成后，**严禁终止、重启或向任何 `agy` / `agy acp` 进程发送 `SIGTERM`/`SIGKILL`**，UI 亦**不提供任何杀进程或强制退出 `agy` 的按钮**；
    - 新启动的 `agy` 命令或新会话将自动读取切换后的 Keychain 与 `~/.gemini/*` 凭据；
+   - 若切号时检测到仍有运行中的 `agy` / `agy acp` 进程，`performAtomicSwitch` 返回 `requiresDesktopRestartAdvisory = true`，仅在菜单栏与主窗口展示可忽略的非破坏性提示（告知用户运行中的 `agy` 会话将继续使用旧账号，直至用户自行重启对应应用或重开会话后生效）；
    - **旧会话刷新回写收编与静默修复**：当切号前已常驻运行的旧 `agy` / `agy acp` 会话在后台自动刷新其同枚 `refresh_token` 并仅回写 Keychain `gemini/antigravity` 与 `~/.gemini/antigravity-cli/antigravity-oauth-token`（而 `google_accounts.json` / `oauth_creds.json` / `storage.json` 仍保持当前活跃号）时，Turna 基于切号落盘水位线（`preSwitchLiveExpiresAt`，含淘汰最早摘要时的单调推进）与有界历史 live access token 摘要记录（`seenLiveTokens`）校验连续性——即使 Turna 自身的备用账号静默查额刷新或被跳过的活跃同步已先行推进私有凭据库过期时间，也不会阻塞自愈，同时对外部工具重放任何历史保存凭据仍严格判定为外部切换——校验通过后自动保留/收编更新鲜的备选账号 token，并静默修复全局 live 凭证回当前活跃号，不触发外部切号误报；
-   - 若用户确需让已有常驻进程重载凭据，仅在 UI 提供**显式手动按钮**（点击前先展示当前检测到的运行中 `agy` / `agy acp` 进程数量与 PID 告警，经用户二次确认后才执行）。
+   - **外部统一登录（Unified Session）脑裂监测**：后台外部写入/脑裂监测同时监控两处统一登录会话标记路径——keyring 模式的 `~/.gemini/antigravity-unified-session` 与文件模式的 `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session`。一旦检测到外部出现任一 unified session 标记，Turna 立即清空当前 Antigravity 活跃账号指针、暂停 Antigravity 自动切号，并在 UI 展示外部统一登录会话告警（提示用户可在 Turna 重新切号接管或同步当前 CLI 登录），绝不静默覆写外部登录态。
 2. **Classic IDE `state.vscdb` 暂不纳入 V1**：
    - Antigravity Classic IDE（桌面应用）依赖 SQLite 数据库 `~/Library/Application Support/Antigravity/User/globalStorage/state.vscdb`（含 protobuf/base64 编码的认证状态同步键），写入涉及 SQLite 锁竞争、强杀 IDE 进程与版本 schema 漂移风险；
    - **V1 明确边界**：Turna V1 不触碰、不写入 `state.vscdb`，不重启 Classic IDE；如未来 V2 需要支持桌面 Classic IDE，再作为独立可选扩展模块接入。
@@ -968,11 +977,11 @@ Antigravity 账号的额度按模型归属拆分为 **1P Gemini 池（`QuotaPool
 |---|---|---|---|
 | **Antigravity Tools 索引** | `~/.antigravity_tools/accounts.json` | 账号列表、邮箱、UUID 索引、当前活跃标记、备注标签 | 代理路由配置、端口设置、反代开关 |
 | **Antigravity Tools 单账号** | `~/.antigravity_tools/accounts/<ACCOUNT_UUID>.json` | `email`、`access_token`、`refresh_token`、`expires_at`、**`oauth_client_key`**（`antigravity_enterprise` / `antigravity_gcp`）、**`device_profile`**（全部 5 个指纹字段）、`project_id`、`tier` | 本地反代统计、代理权重/黑名单、网关密钥 |
-| **本机当前 `agy` 登录态** | **显式同步当前 CLI 登录（`scanLiveCandidateOnly(preferAuthoritativeKeychain: true)`）**：先依据 `agy` 统一会话标记文件（`~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session`）判定活跃槽位，优先权威读取对应 Keychain 槽位（`gemini/antigravity-unified` 或 `gemini/antigravity`）与对应 `agy` 磁盘令牌（`antigravity-oauth-token-unified` / `antigravity-oauth-token` / `jetski-standalone-oauth-token`），不回退到可能残留的 Gemini CLI `~/.gemini/oauth_creds.json`，也不将未验证的 `google_accounts.json` 邮箱赋给无内嵌身份的令牌；**被动/旧工具批量扫描**：仍保持磁盘文件优先（活跃 `agy` 令牌、`jetski-standalone-oauth-token`、`oauth_creds.json`、`~/.gemini/antigravity/antigravity-oauth-token`、`google_accounts.json`、`storage.json`），仅当磁盘零有效 token 时回退 Keychain | 当前活跃邮箱、最新 OAuth 凭据、对应当前 5 个 `device_profile` 字段（并推断或绑定其 `oauth_client_key`） | — |
+| **本机当前 `agy` 登录态** | **显式同步当前 CLI 登录（`scanLiveCandidateOnly(preferAuthoritativeKeychain: true)`）**：先依据 `agy 1.5.30+` 两处统一会话标记路径——keyring 模式 `~/.gemini/antigravity-unified-session` 与文件模式 `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session`——判定活跃槽位，优先权威读取对应 Keychain 槽位（`gemini/antigravity-unified` 或 `gemini/antigravity`）与对应 `agy` 磁盘令牌（`~/.gemini/antigravity-cli/antigravity-oauth-token-unified` / `antigravity-oauth-token` / `jetski-standalone-oauth-token`），不回退到可能残留的 Gemini CLI `~/.gemini/oauth_creds.json`，也不将未验证的 `google_accounts.json` 邮箱赋给无内嵌身份的令牌；**被动/旧工具批量扫描**：仍保持磁盘文件优先（活跃 `agy` 令牌、`jetski-standalone-oauth-token`、`oauth_creds.json`、`~/.gemini/antigravity/antigravity-oauth-token`、`google_accounts.json`、`storage.json`），仅当磁盘零有效 token 时回退 Keychain | 当前活跃邮箱、最新 OAuth 凭据、对应当前 5 个 `device_profile` 字段（并推断或绑定其 `oauth_client_key`） | — |
 
 **显式同步当前 CLI 登录的权威性规则**：
-- 当用户在终端执行 `agy logout` 并重新登录新账号时，`agy` 仅更新当前活跃槽位的 macOS Keychain（`gemini/antigravity-unified` 或 `gemini/antigravity`）与 `antigravity-cli` 令牌文件，不改动 Gemini CLI 遗留文件 `~/.gemini/google_accounts.json` 与 `~/.gemini/oauth_creds.json`；
-- 因此在用户主动点击「同步当前 CLI 登录」时，Turna 仅接受 `agy` 自身令牌源（若 `agy` 已登出则直接返回空而非误认 Gemini CLI 凭据），并按 `antigravity-oauth-token-unified-session` 判定活跃槽位；若权威凭据未内嵌邮箱或 Google `sub`，先保持身份为空待 `access_token` 调用 Google `userinfo` 验证后再补齐 `email`、`providerAccountID` 与默认标签；入库去重在任一方缺少 `providerAccountID` 时按已验证 `email` 与既有账号对齐合并，不产生重复账号。
+- 当用户在终端执行 `agy logout` 并重新登录新账号时，`agy` 仅更新当前活跃槽位的 macOS Keychain（`gemini/antigravity-unified` 或 `gemini/antigravity`）、对应统一会话标记（keyring 模式 `~/.gemini/antigravity-unified-session` 或文件模式 `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session`）与 `antigravity-cli` 令牌文件（`antigravity-oauth-token-unified` / `antigravity-oauth-token`），不改动 Gemini CLI 遗留文件 `~/.gemini/google_accounts.json` 与 `~/.gemini/oauth_creds.json`；
+- 因此在用户主动点击「同步当前 CLI 登录」时，Turna 仅接受 `agy` 自身令牌源（若 `agy` 已登出则直接返回空而非误认 Gemini CLI 凭据），并同时检测 `~/.gemini/antigravity-unified-session` 与 `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session` 判定活跃槽位；若权威凭据未内嵌邮箱或 Google `sub`，先保持身份为空待 `access_token` 调用 Google `userinfo` 验证后再补齐 `email`、`providerAccountID` 与默认标签；入库去重在任一方缺少 `providerAccountID` 时按已验证 `email` 与既有账号对齐合并，不产生重复账号。
 - 后台静默观测、活跃刷新同步与切号前保存仍严格维持 4.3.1 的磁盘优先策略，避免后台触发 macOS Keychain 弹窗。
 
 **导入去重与完整性校验**：

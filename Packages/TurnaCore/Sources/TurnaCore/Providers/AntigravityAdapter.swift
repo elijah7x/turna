@@ -88,6 +88,15 @@ public struct AntigravityEnvironment: Sendable, Equatable {
         ).map(\.standardizedFileURL)
     }
 
+    /// Keyring-backed unified session flag file (`~/.gemini/antigravity-unified-session`) created by `agy`
+    /// when its active credential slot is macOS Keychain `gemini/antigravity-unified`.
+    public var agyKeyringUnifiedSessionFlagURL: URL {
+        homeDirectory
+            .appendingPathComponent(".gemini", isDirectory: true)
+            .appendingPathComponent("antigravity-unified-session", isDirectory: false)
+            .standardizedFileURL
+    }
+
     /// Unified-auth file-backed `agy` token path (`<agyOAuthTokenURL>-unified`), used when
     /// `agy`'s slotted token storage has an active unified session.
     public var agyUnifiedOAuthTokenURL: URL {
@@ -98,6 +107,42 @@ public struct AntigravityEnvironment: Sendable, Equatable {
     /// credential slot is `gemini/antigravity-unified` / `antigravity-oauth-token-unified`.
     public var agyUnifiedSessionFlagURL: URL {
         URL(fileURLWithPath: agyOAuthTokenURL.path + "-unified-session", isDirectory: false).standardizedFileURL
+    }
+
+    /// All unified session flag file paths checked by `agy`, deduplicated by standardized path while preserving order.
+    public var agyUnifiedSessionFlagURLs: [URL] {
+        Self.deduplicatedURLs([
+            agyKeyringUnifiedSessionFlagURL,
+            agyUnifiedSessionFlagURL,
+        ])
+    }
+
+    /// All unified-slot disk artifacts (session flag files and file-backed unified OAuth token),
+    /// deduplicated by standardized path while preserving order.
+    public var agyUnifiedArtifactURLs: [URL] {
+        Self.deduplicatedURLs([
+            agyKeyringUnifiedSessionFlagURL,
+            agyUnifiedSessionFlagURL,
+            agyUnifiedOAuthTokenURL,
+        ])
+    }
+
+    /// Returns `true` if any `agy` unified session flag file currently exists on disk.
+    public var hasActiveUnifiedSessionFlag: Bool {
+        agyUnifiedSessionFlagURLs.contains { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    private static func deduplicatedURLs(_ urls: [URL]) -> [URL] {
+        var seen: Set<String> = []
+        var result: [URL] = []
+        result.reserveCapacity(urls.count)
+        for url in urls {
+            let normalized = url.standardizedFileURL
+            if seen.insert(normalized.path).inserted {
+                result.append(normalized)
+            }
+        }
+        return result
     }
 
     public static func live(
@@ -1382,6 +1427,7 @@ public struct AntigravityCodeAssistMetadata: Sendable, Equatable {
 
 public actor AntigravityAdapter: ManagedProviderAdapter {
     public nonisolated let providerID: ProviderID = .antigravity
+    public static let unifiedSessionExternalLabel = "agy-unified-session"
 
     private struct CachedCodeAssist: Sendable {
         let projectID: String?
@@ -1874,8 +1920,10 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         let tempAgyCLIDir = tempGeminiDir.appendingPathComponent("antigravity-cli", isDirectory: true)
         let tempStandardTokenURL = tempAgyCLIDir.appendingPathComponent("antigravity-oauth-token", isDirectory: false)
         let tempUnifiedTokenURL = tempAgyCLIDir.appendingPathComponent("antigravity-oauth-token-unified", isDirectory: false)
+        let tempKeyringUnifiedFlagURL = tempGeminiDir.appendingPathComponent("antigravity-unified-session", isDirectory: false)
         let tempUnifiedFlagURL = tempAgyCLIDir.appendingPathComponent("antigravity-oauth-token-unified-session", isDirectory: false)
-        let isTempUnifiedActive = FileManager.default.fileExists(atPath: tempUnifiedFlagURL.path)
+        let isTempUnifiedActive = FileManager.default.fileExists(atPath: tempKeyringUnifiedFlagURL.path)
+            || FileManager.default.fileExists(atPath: tempUnifiedFlagURL.path)
         let tokenCandidateURLs: [URL] = (isTempUnifiedActive
             ? [tempUnifiedTokenURL, tempStandardTokenURL]
             : [tempStandardTokenURL, tempUnifiedTokenURL])
@@ -3066,7 +3114,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             heldLocks.releaseAll()
         }
 
-        guard !hasConflictingLiveDiskEmails() else {
+        guard !hasActiveUnifiedSessionOnDisk(), !hasConflictingLiveDiskEmails() else {
             return
         }
 
@@ -3395,6 +3443,135 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             newlyDetectedAccounts.append(detectedProfile)
         }
 
+        // 3b. Unified-slot backup & save-before-switch (only when unified disk artifacts exist, preserving
+        //     zero-prompt consumer-only switches): back up Keychain `gemini/antigravity-unified` fail-closed,
+        //     and preserve any unmanaged unified account into Turna's vault before clearing unified storage.
+        let hasUnifiedDiskArtifact = environment.agyUnifiedArtifactURLs.contains {
+            FileManager.default.fileExists(atPath: $0.path)
+        }
+        let previousUnifiedKeychainBackup: Data?
+        if hasUnifiedDiskArtifact {
+            do {
+                previousUnifiedKeychainBackup = try await sharedKeychainBridge.readSecret(
+                    service: TurnaKeychainConstants.antigravityService,
+                    account: TurnaKeychainConstants.antigravityUnifiedAccount,
+                    allowInteractivePrompt: true
+                )
+            } catch {
+                throw ProviderAdapterError.switchTransactionFailed(
+                    step: "save-before-switch",
+                    rolledBack: true,
+                    message: "Failed to back up existing Antigravity unified Keychain login before switch: \(error.localizedDescription)"
+                )
+            }
+
+            let unifiedDiskData = try? fileStore.readDataIfExists(at: environment.agyUnifiedOAuthTokenURL)
+            let unifiedParsed = previousUnifiedKeychainBackup.flatMap {
+                AntigravityJSONHelpers.parseOAuthTokenPayloadWithIdentity($0)
+            } ?? unifiedDiskData.flatMap {
+                AntigravityJSONHelpers.parseOAuthTokenPayloadWithIdentity($0)
+            }
+
+            if let unifiedParsed,
+               !unifiedParsed.credentials.accessToken.isEmpty || !unifiedParsed.credentials.refreshToken.isEmpty
+            {
+                let jwtClaims = AntigravityJSONHelpers.parseJWTPayloadClaims(from: unifiedParsed.credentials.idToken)
+                var unifiedEmail = unifiedParsed.email?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if unifiedEmail?.isEmpty == true { unifiedEmail = nil }
+                if unifiedEmail == nil, let jwtEmail = jwtClaims.email?.trimmingCharacters(in: .whitespacesAndNewlines), !jwtEmail.isEmpty {
+                    unifiedEmail = jwtEmail
+                }
+                var unifiedSub = jwtClaims.sub?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if unifiedSub?.isEmpty == true { unifiedSub = nil }
+                var unifiedName = jwtClaims.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if unifiedName?.isEmpty == true { unifiedName = nil }
+
+                if unifiedEmail == nil, !unifiedParsed.credentials.accessToken.isEmpty,
+                   let fetched = try? await makeOAuthHelper().fetchUserInfo(accessToken: unifiedParsed.credentials.accessToken)
+                {
+                    let fetchedEmail = fetched.email.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !fetchedEmail.isEmpty { unifiedEmail = fetchedEmail }
+                    let fetchedSub = fetched.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if unifiedSub == nil, !fetchedSub.isEmpty { unifiedSub = fetchedSub }
+                    let fetchedName = fetched.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if unifiedName == nil, let fetchedName, !fetchedName.isEmpty { unifiedName = fetchedName }
+                }
+
+                let unifiedEmailLower = unifiedEmail?.lowercased()
+                let allManagedCandidates = knownAccounts + newlyDetectedAccounts + [refreshedTarget]
+                var isUnifiedAccountManaged = allManagedCandidates.contains { candidate in
+                    guard candidate.provider == .antigravity else { return false }
+                    if let unifiedSub,
+                       let candidateSub = candidate.providerAccountID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !candidateSub.isEmpty,
+                       candidateSub == unifiedSub
+                    {
+                        return true
+                    }
+                    if let unifiedEmailLower,
+                       let candidateEmail = candidate.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                       candidateEmail == unifiedEmailLower
+                    {
+                        return true
+                    }
+                    return false
+                }
+
+                if !isUnifiedAccountManaged, !unifiedParsed.credentials.refreshToken.isEmpty {
+                    for candidate in allManagedCandidates where candidate.provider == .antigravity {
+                        if let existingCreds = try? await loadStoredCredentials(for: candidate),
+                           existingCreds.refreshToken == unifiedParsed.credentials.refreshToken
+                        {
+                            isUnifiedAccountManaged = true
+                            break
+                        }
+                    }
+                }
+
+                if !isUnifiedAccountManaged {
+                    let detectedClientKey = AntigravityJSONHelpers.parseOAuthClientKey(unifiedParsed.credentials.oauthClientKey)
+                    let detectedID = AccountID("antigravity-live-\(UUID().uuidString.lowercased())")
+                    let detectedLabel = unifiedEmail ?? unifiedName ?? "Antigravity (unified)"
+                    let detectedProfile = AccountProfile(
+                        id: detectedID,
+                        provider: .antigravity,
+                        label: detectedLabel,
+                        email: unifiedEmail,
+                        providerAccountID: unifiedSub,
+                        oauthClientKey: detectedClientKey,
+                        health: .ready,
+                        importSource: .liveDetected,
+                        tokenExpiresAt: unifiedParsed.credentials.expiresAt,
+                        lastRefreshedAt: now,
+                        deviceProfile: nil,
+                        createdAt: now,
+                        updatedAt: now
+                    )
+                    let watermarkedUnified = Self.recordingLiveDiskToken(
+                        on: unifiedParsed.credentials,
+                        liveAccessToken: unifiedParsed.credentials.accessToken,
+                        liveExpiresAt: unifiedParsed.credentials.expiresAt,
+                        advanceFloorToTokenExpiry: true
+                    )
+                    do {
+                        try await keychainStore.writeCredentials(
+                            .antigravity(watermarkedUnified),
+                            slotID: detectedProfile.credentialSlotID
+                        )
+                    } catch {
+                        throw ProviderAdapterError.switchTransactionFailed(
+                            step: "save-before-switch",
+                            rolledBack: true,
+                            message: "Failed to save unmanaged Antigravity unified credentials before switch: \(error.localizedDescription)"
+                        )
+                    }
+                    newlyDetectedAccounts.append(detectedProfile)
+                }
+            }
+        } else {
+            previousUnifiedKeychainBackup = nil
+        }
+
         // Ensure target account has its own unique AntigravityDeviceProfile (never shared across accounts).
         var forbiddenProfiles: [AntigravityDeviceProfile] = knownAccounts.compactMap { candidate in
             guard candidate.provider == .antigravity, candidate.id != refreshedTarget.id else { return nil }
@@ -3521,6 +3698,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             environment.jetskiStandaloneOAuthTokenURL,
             environment.storageJSONURL,
         ])
+        preSwitchTargetURLs.append(contentsOf: environment.agyUnifiedArtifactURLs)
 
         var preSwitchFileSnapshots: [(url: URL, data: Data?, mode: mode_t)] = []
         for targetURL in preSwitchTargetURLs {
@@ -3598,12 +3776,27 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                 refreshModificationDate: true
             )
 
+            // Clear unified-slot disk flags/tokens so `agy` resolves the switched standard slot.
+            currentStep = "remove-unified-files"
+            for url in environment.agyUnifiedArtifactURLs where FileManager.default.fileExists(atPath: url.path) {
+                try transaction.removeFile(at: url)
+            }
+
             // Post-write sanity verification before commit.
             currentStep = "verify-post-switch"
             try verifyPostSwitchDiskState(
                 expectedEmail: targetEmail,
                 expectedDeviceProfile: targetDeviceProfile
             )
+
+            // Clear unified Keychain slot when unified disk artifacts were present (backed up above for rollback).
+            if hasUnifiedDiskArtifact {
+                currentStep = "clear-unified-keychain"
+                try await sharedKeychainBridge.deleteSecret(
+                    service: TurnaKeychainConstants.antigravityService,
+                    account: TurnaKeychainConstants.antigravityUnifiedAccount
+                )
+            }
 
             transaction.commit()
         } catch {
@@ -3728,18 +3921,38 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                     account: TurnaKeychainConstants.antigravityAccount
                 )
             }
+
+            if hasUnifiedDiskArtifact, let previousUnifiedKeychainBackup {
+                try await rollbackBridge.writeSecret(
+                    previousUnifiedKeychainBackup,
+                    service: TurnaKeychainConstants.antigravityService,
+                    account: TurnaKeychainConstants.antigravityUnifiedAccount,
+                    allowAllApplications: true,
+                    skipLiveBackupRead: true,
+                    rollbackBackupData: nil
+                )
+            }
         }
+
+        let hasRunningAgy = !(await inspectRunningAgyProcesses()).isEmpty
 
         return ProviderSwitchResult(
             updatedAccounts: updatedAccounts,
             newlyDetectedAccounts: newlyDetectedAccounts,
             liveFileFingerprints: fingerprints,
-            requiresDesktopRestartAdvisory: false,
+            requiresDesktopRestartAdvisory: hasRunningAgy,
             rollbackLiveState: rollbackClosure
         )
     }
 
     // MARK: - ManagedProviderAdapter: Split-Brain Guard
+
+    /// Captures the current live Antigravity file fingerprints (including any active unified session files)
+    /// attributed to `account.deduplicationKey`, e.g. immediately after an explicit live CLI sync adopts
+    /// a unified session as the active account.
+    public func captureLiveFileFingerprints(for account: AccountProfile) -> [String: FileFingerprint] {
+        collectLiveFileFingerprints(recordedAccountKey: account.deduplicationKey)
+    }
 
     public func observeExternalLiveState(
         expectedActive: AccountProfile?,
@@ -3754,6 +3967,44 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         let currentFingerprints = collectLiveFileFingerprints(
             recordedAccountKey: expectedActive?.deduplicationKey
         )
+
+        if hasActiveUnifiedSessionOnDisk() {
+            let unifiedFlagPaths = environment.agyUnifiedSessionFlagURLs.map(\.standardizedFileURL.path)
+            let expectedKey = expectedActive?.deduplicationKey
+            let unifiedAlreadyAdopted: Bool = {
+                guard !recordedFingerprints.isEmpty,
+                      Self.fingerprintsMatch(recorded: recordedFingerprints, current: currentFingerprints)
+                else {
+                    return false
+                }
+                guard let expectedKey else {
+                    return true
+                }
+                let existingFlagPaths = unifiedFlagPaths.filter { currentFingerprints[$0] != nil }
+                guard !existingFlagPaths.isEmpty else {
+                    return false
+                }
+                return existingFlagPaths.allSatisfy { path in
+                    recordedFingerprints[path]?.recordedAccountKey == expectedKey
+                }
+            }()
+
+            if unifiedAlreadyAdopted {
+                return .unchanged
+            }
+
+            logger.warning(
+                category: "antigravity.split-brain",
+                "Detected active Antigravity unified session flag on disk while Turna manages the standard slot."
+            )
+            return .switchedExternally(
+                matchingAccountID: nil,
+                externalLabel: Self.unifiedSessionExternalLabel,
+                liveFileFingerprints: collectLiveFileFingerprints(
+                    recordedAccountKey: Self.unifiedSessionExternalLabel
+                )
+            )
+        }
 
         if !recordedFingerprints.isEmpty,
            Self.fingerprintsMatch(recorded: recordedFingerprints, current: currentFingerprints)
@@ -3851,6 +4102,10 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         staleEmail: String,
         now: Date
     ) async -> ValidatedStaleAgyWriteback? {
+        guard !hasActiveUnifiedSessionOnDisk() else {
+            return nil
+        }
+
         guard let liveGoogleEmail = (try? readLiveActiveEmail())?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased(),
@@ -5825,6 +6080,10 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         return email
     }
 
+    private func hasActiveUnifiedSessionOnDisk() -> Bool {
+        environment.hasActiveUnifiedSessionFlag
+    }
+
     private func hasConflictingLiveDiskEmails() -> Bool {
         guard let googleEmail = (try? readLiveActiveEmail())?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !googleEmail.isEmpty,
@@ -6489,6 +6748,12 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
                 message: "Post-switch verification failed: storage.json device_profile mismatch."
             )
         }
+
+        if environment.agyUnifiedArtifactURLs.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            throw ProviderAdapterError.invalidResponse(
+                message: "Post-switch verification failed: stale Antigravity unified session artifact still present on disk."
+            )
+        }
     }
 
     private func collectLiveFileFingerprints(
@@ -6501,7 +6766,7 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
             environment.oauthCredsURL,
             environment.jetskiStandaloneOAuthTokenURL,
             environment.storageJSONURL,
-        ]
+        ] + environment.agyUnifiedArtifactURLs
 
         var map: [String: FileFingerprint] = [:]
         for url in urls {
@@ -6787,16 +7052,33 @@ public actor AntigravityAdapter: ManagedProviderAdapter {
         let hasUnsupportedClient = hasUnsupportedClientIneligibleTier(in: root)
         let hasParsedProject = parseCloudCompanionProjectID(from: root) != nil
 
-        for candidate in [root["paidTier"], root["g1Tier"], root["g1_tier"]] {
+        var genericUltraMatch: (SubscriptionTier, String?)?
+        var primaryCandidates: [Any?] = [root["paidTier"], root["g1Tier"], root["g1_tier"]]
+        if let currentTier = root["currentTier"],
+           !(hasUnsupportedClient && !hasParsedProject && isStandardTierFallback(currentTier))
+        {
+            primaryCandidates.append(currentTier)
+        }
+
+        for candidate in primaryCandidates {
             if let matched = resolveTierCandidate(candidate) {
+                if matched.0 == .ultra {
+                    if genericUltraMatch == nil {
+                        genericUltraMatch = matched
+                    }
+                    continue
+                }
+                if let generic = genericUltraMatch {
+                    if matched.0 == .ultra5x || matched.0 == .ultra20x {
+                        return (matched.0, matched.1, true)
+                    }
+                    return (generic.0, generic.1, true)
+                }
                 return (matched.0, matched.1, true)
             }
         }
-        if let currentTier = root["currentTier"],
-           !(hasUnsupportedClient && !hasParsedProject && isStandardTierFallback(currentTier)),
-           let matched = resolveTierCandidate(currentTier)
-        {
-            return (matched.0, matched.1, true)
+        if let generic = genericUltraMatch {
+            return (generic.0, generic.1, true)
         }
 
         if let allowedTiers = root["allowedTiers"] as? [[String: Any]] {
@@ -8851,11 +9133,19 @@ internal enum AntigravityJSONHelpers: Sendable {
     }
 
     static func normalizeSubscriptionTier(raw: String?, fallbackName: String?) -> SubscriptionTier {
-        if let raw, let matched = classifyTierToken(raw) {
-            return matched
+        let primary = raw.flatMap { classifyTierToken($0) }
+        let secondary = fallbackName.flatMap { classifyTierToken($0) }
+        if primary == .ultra,
+           let secondary,
+           secondary == .ultra5x || secondary == .ultra20x
+        {
+            return secondary
         }
-        if let fallbackName, let matched = classifyTierToken(fallbackName) {
-            return matched
+        if let primary {
+            return primary
+        }
+        if let secondary {
+            return secondary
         }
         return .unknown
     }

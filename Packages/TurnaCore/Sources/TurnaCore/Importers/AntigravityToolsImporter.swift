@@ -8,8 +8,6 @@ import Foundation
 /// Never modifies source files or Keychain entries; defaults missing `oauth_client_key` to `.enterprise`
 /// (marked inferred in stored credentials so refresh may try the alternate client once if needed).
 public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
-    private static let antigravityUnifiedAccount = "antigravity-unified"
-
     public let sourceName: String = "Antigravity Tools"
     public let supportedProviders: [ProviderID] = [.antigravity]
 
@@ -407,18 +405,17 @@ public struct AntigravityToolsImporter: RichLegacyAccountImporter, Sendable {
             return !parsed.hasConflictingEmailMetadata
         }
 
-        // Determine `agy`'s active slotted storage (`antigravity-oauth-token-unified-session` flag file):
+        // Determine `agy`'s active slotted storage (`~/.gemini/antigravity-unified-session` or
+        // `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session` flag files):
         // when present, `agy` reads/writes `gemini/antigravity-unified` and `antigravity-oauth-token-unified`;
         // otherwise it uses the standard `gemini/antigravity` and `antigravity-oauth-token` slot.
-        let isUnifiedSessionActive = FileManager.default.fileExists(
-            atPath: environment.agyUnifiedSessionFlagURL.path
-        )
+        let isUnifiedSessionActive = environment.hasActiveUnifiedSessionFlag
         let primaryKeychainAccount = isUnifiedSessionActive
-            ? Self.antigravityUnifiedAccount
+            ? TurnaKeychainConstants.antigravityUnifiedAccount
             : TurnaKeychainConstants.antigravityAccount
         let fallbackKeychainAccount = isUnifiedSessionActive
             ? TurnaKeychainConstants.antigravityAccount
-            : Self.antigravityUnifiedAccount
+            : TurnaKeychainConstants.antigravityUnifiedAccount
         let primaryAgyDiskURL = isUnifiedSessionActive
             ? environment.agyUnifiedOAuthTokenURL
             : environment.agyOAuthTokenURL
