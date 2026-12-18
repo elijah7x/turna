@@ -28,26 +28,33 @@ Turna 通过 `AppUpdateKit` 提供 **Stable**、**Preview**、**Beta** 三个累
 | 渠道 | 版本号格式 | `project.yml` 配置方式 | GitHub `prerelease` 标记 | 静态 `updates.json` |
 | --- | --- | --- | --- | --- |
 | **Stable** | `X.Y.Z`（严格 3 段，无前导零） | `MARKETING_VERSION` 直接定义 | `false` | 是（`flat-v1`） |
-| **Preview** | `X.Y.Z-preview.N`（`N >= 1`） | 发布构建时通过 `--release-version` 注入 | `true` | 否（仅 GitHub Prerelease） |
-| **Beta** | `X.Y.Z-beta.N`（`N >= 1`） | 发布构建时通过 `--release-version` 注入 | `true` | 否（仅 GitHub Prerelease） |
+| **Preview** | `X.Y.Z-preview.N`（`N >= 1`，无前导零） | 发布构建时通过 `--release-version` 注入 | `true` | 否（仅 GitHub Prerelease） |
+| **Beta** | `X.Y.Z-beta.N`（`N >= 1`，无前导零） | 发布构建时通过 `--release-version` 注入 | `true` | 否（仅 GitHub Prerelease） |
 
-### SemVer 升版策略
+### SemVer 升版策略（1.0 后家族统一标准）
 
-正式版本号（`MARKETING_VERSION`）遵循严格三段式 `X.Y.Z` 语义化递增规则，通常由用户明确指令触发升版：
+自 `1.0.0` 正式版起，Turna 的版本号与构建号步进规则与 Hushwood 家族应用（Token Taken ADR-0028、Markode ADR-0005、Tivano 与 `AppUpdateKit`）保持统一。正式版本号（`MARKETING_VERSION`）遵循严格三段式 `X.Y.Z` 语义化递增，升版通常由用户明确指令触发：
 
 | 变更类型 | 递增位 | 示例 | 对应命令 |
 | --- | --- | --- | --- |
-| Bug 修复与细微问题修正 | `patch`（`X.Y.Z` 末位 `Z`） | `0.2.0` → `0.2.1` | `python3 scripts/bump_version.py patch` |
-| 常规功能升级或平台适配升级 | `minor`（`X.Y.Z` 中位 `Y`，`Z` 归零） | `0.2.0` → `0.3.0` | `python3 scripts/bump_version.py minor` |
-| 大版本迭代或架构级里程碑 | `major`（`X.Y.Z` 首位 `X`，`Y`/`Z` 归零） | `0.2.0` → `1.0.0` | `python3 scripts/bump_version.py major` |
+| Bug 修复、性能/内存优化、本地化文案润色或细节视觉精修 | `patch`（`+0.0.1`，末位 `Z`） | `1.0.0` → `1.0.1` | `python3 scripts/bump_version.py patch` |
+| 用户可见新能力、设置/导航重大交互重构，或移除/替换用户可见功能 | `minor`（`+0.1.0`，中位 `Y`，`Z` 归零） | `1.0.0` → `1.1.0` | `python3 scripts/bump_version.py minor` |
+| 跨代架构/界面大改，或破坏性本地存储与配置 Schema 变更 | `major`（`X.0.0`，首位 `X`，`Y`/`Z` 归零） | `1.0.0` → `2.0.0` | `python3 scripts/bump_version.py major` |
+| 同版本重打或预发布构建单独推进 Build 号 | `build`（`MARKETING_VERSION` 不变） | `1.1.0 (10)` → `1.1.0 (11)` | `python3 scripts/bump_version.py build` |
 
-无论版本号如何递增或同版本重打，`CURRENT_PROJECT_VERSION`（Build 号）均须严格单调递增，永不回退或复用。
+分级准则与预发布/Build 细则：
+
+- **Major（`X.0.0`）**：`1.0.0` 标志产品进入长期稳态；`1.0` 之后的 `major` 递增仅保留给跨代架构/UI 重塑，或不向后兼容的本地存储与配置文件 Schema 迁移。
+- **Minor（`+0.1.0`）**：面向用户的新增能力（如新增服务商支持、新额度呈现或自动切号模式）、设置与主导航的重大交互重构，以及移除或替换既有用户可见功能。
+- **Patch（`+0.0.1`）**：缺陷修复、性能与常驻内存稳态优化，以及双语文案或局部视觉精修。
+- **Prereleases（`X.Y.Z-beta.N` / `X.Y.Z-preview.N`，`N >= 1` 且无前导零）**：面向高风险改动（服务商协议重写、切号文件锁/Keychain 凭据迁移或自更新器变更），在晋升 `Stable` 前先通过发布构建期参数 `--release-version`（或 `TURNA_RELEASE_VERSION`）注入预发布后缀（**严禁写入 `project.yml`**）；仅发布为 GitHub Prerelease（`prerelease = true`），绝不收录进静态 `updates.json`。
+- **Build（`CURRENT_PROJECT_VERSION`）**：在共享 `io.github.elijah7x.Turna` 的全渠道与全分支范围内保持**严格单调递增的无前导零正整数**，并开启 `git_tag_check: true` 自动校验新 Build 号严格高于所有历史 `v*` Git 标签中的最高 Build 号；执行 `python3 scripts/bump_version.py {patch|minor|major|<X.Y.Z>}` 会自动将 `build + 1`，同版本重打或连续发布预发布包则执行 `python3 scripts/bump_version.py build` 推进 Build 号。
 
 强制不变量：
 
 1. **`TURNA_RELEASE_VERSION` 不硬编码预发布后缀**：`project.yml` 中的 `TURNA_RELEASE_VERSION` 必须保持 `$(MARKETING_VERSION)`；`Turna/Info.plist` 将其展开为 `TurnaReleaseVersion` 键，与数值型 `CFBundleShortVersionString` 和 `CFBundleVersion` 共同校验。
-2. **Build 号单调递增**：`CURRENT_PROJECT_VERSION` 必须为无前导零的正整数，且跨分支/跨渠道严格递增；通过 `python3 scripts/bump_version.py` 统一读写与递增。
-3. **DMG 资产命名契约**：所有公证分发的 DMG 必须命名为 **`Turna-<releaseVersion>-<build>.dmg`**（例如 `Turna-0.1.0-2.dmg`、`Turna-0.2.0-preview.1-5.dmg`），不带 `b` 前缀，以确保 `GitHubReleasesFeedParser.parseAssetName` 精确识别版本与构建号。
+2. **Build 号单调递增**：`CURRENT_PROJECT_VERSION` 必须为无前导零的正整数，且跨分支/跨渠道/跨历史 `v*` Tag 严格递增；通过 `python3 scripts/bump_version.py` 统一读写与递增，永不回退或复用。
+3. **DMG 资产命名契约**：所有公证分发的 DMG 必须命名为 **`Turna-<releaseVersion>-<build>.dmg`**（例如 `Turna-1.0.0-10.dmg`、`Turna-1.1.0-preview.1-11.dmg`），不带 `b` 前缀，以确保 `GitHubReleasesFeedParser.parseAssetName` 精确识别版本与构建号。
 4. **单向升级、绝不降级**：仅当候选版本严格高于当前版本且落在订阅渠道包含集合内时才提示更新；切回更保守渠道不会触发自动降级。
 
 ---
@@ -66,10 +73,11 @@ Turna 通过 `AppUpdateKit` 提供 **Stable**、**Preview**、**Beta** 三个累
 
 ```bash
 # 校验目标版本段落格式与双语完整性（打包与公证脚本会自动调用）
-python3 scripts/build_changelog.py --check 0.1.0
+python3 scripts/build_changelog.py --check 1.0.0
 
 # 提取目标版本双语发布说明（标题自动提升一级，供 GitHub Release 与 make_update_feed.py 使用）
-python3 scripts/build_changelog.py --section 0.1.0
+python3 scripts/build_changelog.py --section 1.0.0
+python3 scripts/build_changelog.py --section 1.1.0-preview.1
 ```
 
 ---
@@ -89,10 +97,10 @@ Stable 公证 DMG 就绪后，可通过薄包装脚本生成 `flat-v1` 静态更
 
 ```bash
 python3 scripts/make_update_feed.py \
-  --dmg ../private-artifacts/releases/Turna-0.1.0-2.dmg \
-  --version 0.1.0 \
-  --build 2 \
-  --base-url https://elijah.ac.cn/turna/releases/v0.1.0-2 \
-  --notes-file /tmp/turna-0.1.0-notes.md \
+  --dmg ../private-artifacts/releases/Turna-1.0.0-10.dmg \
+  --version 1.0.0 \
+  --build 10 \
+  --base-url https://elijah.ac.cn/turna/releases/v1.0.0-10 \
+  --notes-file /tmp/turna-1.0.0-notes.md \
   --output ../private-artifacts/releases/updates.json
 ```

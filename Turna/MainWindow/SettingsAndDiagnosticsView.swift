@@ -2,7 +2,6 @@ import AppKit
 import AppUpdateKit
 import SwiftUI
 import TurnaCore
-import UniformTypeIdentifiers
 
 struct SettingsAndDiagnosticsView: View {
     @Bindable var viewModel: MainWindowViewModel
@@ -14,13 +13,7 @@ struct SettingsAndDiagnosticsView: View {
 
     @State private var isWhatsNewExpanded = false
     @State private var showOAuthClientSetup = false
-    @State private var isExportingDiagnostics = false
-    @State private var isClearingLogs = false
-    @State private var isConfirmingClearLogs = false
-    @State private var diagnosticsFeedback: (severity: TurnaBannerSeverity, text: String)?
-    @State private var exportTask: Task<Void, Never>?
-    @State private var clearLogsTask: Task<Void, Never>?
-    @State private var activeSavePanel: NSSavePanel?
+    @State private var isDismissBannerHovered = false
     @State private var autoUpdateRefreshTick: Int = 0
     @State private var channelRefreshTick: Int = 0
 
@@ -40,8 +33,8 @@ struct SettingsAndDiagnosticsView: View {
                 policySection
             case .providers:
                 providersSection
-            case .data:
-                dataAndAboutSection
+            case .about:
+                aboutSection
             }
         }
         .sheet(isPresented: $showOAuthClientSetup) {
@@ -49,15 +42,6 @@ struct SettingsAndDiagnosticsView: View {
                 initialChannel: .enterprise,
                 viewModel: viewModel
             )
-        }
-        .onDisappear {
-            activeSavePanel?.cancel(nil)
-            activeSavePanel = nil
-            exportTask?.cancel()
-            exportTask = nil
-            clearLogsTask?.cancel()
-            clearLogsTask = nil
-            isConfirmingClearLogs = false
         }
     }
 
@@ -386,13 +370,28 @@ struct SettingsAndDiagnosticsView: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                sectionTitle(String(localized: "OAuth Access"))
+                sectionTitle(String(localized: "Sign-In & Discovery"))
 
                 TurnaSettingsTray {
                     TurnaSettingsRow(
+                        String(localized: "Scan Local Logins & Supported Tools"),
+                        subtitle: String(
+                            localized: "Read-only discovery of local Claude, Codex, and Antigravity CLI logins and compatible switchers."
+                        ),
+                        showTopDivider: false
+                    ) {
+                        TurnaPillButton(
+                            String(localized: "Scan"),
+                            size: .standard,
+                            prominence: .secondary,
+                            action: { viewModel.openImportWizardAndRescan() }
+                        )
+                    }
+
+                    TurnaSettingsRow(
                         String(localized: "Antigravity Browser OAuth Client (Optional)"),
                         subtitle: antigravityOAuthStatusSubtitle,
-                        showTopDivider: false
+                        showTopDivider: true
                     ) {
                         TurnaPillButton(
                             String(localized: "Configure…"),
@@ -422,73 +421,179 @@ struct SettingsAndDiagnosticsView: View {
         )
     }
 
-    // MARK: - 4. Data & About (.data)
+    // MARK: - 4. About (.about)
 
-    private var dataAndAboutSection: some View {
-        VStack(alignment: .leading, spacing: TurnaDesignMetrics.sectionSpacing) {
-            if let notice = updater.justUpdated {
-                justUpdatedSummaryCard(notice: notice)
+    private var aboutSection: some View {
+        let availableUpdate = activeAvailableUpdate
+        let currentNotes = currentVersionNotes
+        let hasCurrentNotes = !currentNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let currentDigest = hasCurrentNotes ? ReleaseNotesDigest.parse(currentNotes) : ReleaseNotesDigest(sections: [])
+        let availableNotes = availableUpdate != nil ? availableUpdateNotes : ""
+        let hasAvailableNotes = availableUpdate != nil && !availableNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let availableDigest = hasAvailableNotes ? ReleaseNotesDigest.parse(availableNotes) : ReleaseNotesDigest(sections: [])
+
+        let _ = checker.channel
+        let _ = channelRefreshTick
+        let activeChannel = TurnaUpdates.selectedChannel
+
+        return VStack(alignment: .leading, spacing: TurnaDesignMetrics.sectionSpacing) {
+            if matchingJustUpdatedNotice != nil || (availableUpdate != nil && hasAvailableNotes) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let notice = matchingJustUpdatedNotice {
+                        justUpdatedBannerCard(
+                            notice: notice,
+                            digest: currentDigest,
+                            hasNotes: hasCurrentNotes
+                        )
+                    }
+
+                    if let update = availableUpdate, hasAvailableNotes {
+                        availableUpdateNotesCard(
+                            update: update,
+                            notes: availableNotes,
+                            digest: availableDigest
+                        )
+                    }
+                }
             }
 
-            aboutAndUpdatesTraySection
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle(String(localized: "Version information"))
 
-            localDataAndDiagnosticsTraySection
-        }
-        .task {
-            await viewModel.refreshLogDiskSize()
+                TurnaSettingsTray {
+                    identityHeaderRow
+
+                    if hasCurrentNotes {
+                        whatsNewRow(notes: currentNotes, digest: currentDigest)
+                            .overlay(alignment: .top) {
+                                TurnaSettingsHairline()
+                            }
+                    }
+
+                    softwareUpdateRow
+                        .overlay(alignment: .top) {
+                            TurnaSettingsHairline()
+                        }
+
+                    TurnaSettingsRow(
+                        String(localized: "Update channel"),
+                        subtitle: activeChannel.detail(runningVersion: checker.currentVersion),
+                        showTopDivider: true
+                    ) {
+                        TurnaMenuPicker(
+                            String(localized: "Update channel"),
+                            selection: Binding(
+                                get: {
+                                    let _ = checker.channel
+                                    let _ = channelRefreshTick
+                                    return TurnaUpdates.selectedChannel
+                                },
+                                set: { newChannel in
+                                    TurnaUpdates.selectedChannel = newChannel
+                                    channelRefreshTick &+= 1
+                                }
+                            ),
+                            options: UpdateChannel.allCases.map { channel in
+                                TurnaSegmentOption(channel.displayName, value: channel)
+                            },
+                            isDisabled: isUpdaterBusy
+                        )
+                    }
+
+                    TurnaSettingsRow(
+                        String(localized: "Automatically update"),
+                        subtitle: String(
+                            localized: "Downloads new versions in the background and installs them when you are away."
+                        ),
+                        showTopDivider: true
+                    ) {
+                        Toggle(
+                            String(localized: "Automatically update"),
+                            isOn: Binding(
+                                get: {
+                                    let _ = autoUpdateRefreshTick
+                                    return TurnaUpdates.isAutoUpdateEnabled
+                                },
+                                set: { newValue in
+                                    TurnaUpdates.isAutoUpdateEnabled = newValue
+                                    autoUpdateRefreshTick &+= 1
+                                }
+                            )
+                        )
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                    }
+                }
+
+                Text(verbatim: UpdateChannel.comparisonFootnote)
+                    .font(.system(size: 12))
+                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
         }
     }
 
-    // MARK: 4.1 Just-Updated Summary Card
+    // MARK: 4.1 Conditional Top Banners
 
-    private func justUpdatedSummaryCard(notice: UpdateNotice) -> some View {
-        let summaryBullets = bannerSummaryBullets(for: notice)
+    private func justUpdatedBannerCard(
+        notice: UpdateNotice,
+        digest: ReleaseNotesDigest,
+        hasNotes: Bool
+    ) -> some View {
+        let summary = hasNotes ? categorySummary(for: digest) : nil
 
         return TurnaSettingsTray {
-            HStack(alignment: .top, spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(TurnaDesignPalette.primaryActionFill.opacity(0.12))
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(TurnaDesignPalette.primaryActionFill)
-                }
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
+            HStack(alignment: .center, spacing: 12) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(TurnaDesignPalette.primaryActionFill.opacity(0.12))
+                    .frame(width: 32, height: 32)
+                    .overlay {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(TurnaDesignPalette.primaryActionFill)
+                    }
+                    .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(String(localized: "Updated to v\(notice.version)"))
-                        .font(.system(size: 13.5, weight: .semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "Updated to \(notice.version)"))
+                        .font(.system(size: 13.5, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(TurnaDesignPalette.inkPrimary)
 
-                    if !summaryBullets.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(Array(summaryBullets.enumerated()), id: \.offset) { _, bullet in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Circle()
-                                        .fill(TurnaDesignPalette.inkTertiary)
-                                        .frame(width: 3.5, height: 3.5)
-                                        .padding(.top, 5.5)
-                                        .accessibilityHidden(true)
-
-                                    Text(verbatim: bullet)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(TurnaDesignPalette.inkSecondary)
-                                        .lineLimit(2)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
+                    if let summary {
+                        Text(verbatim: summary)
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                            .lineLimit(1)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-                TurnaPillButton(
-                    String(localized: "Dismiss"),
-                    size: .compact,
-                    prominence: .secondary,
-                    action: {
+                Spacer(minLength: 12)
+
+                HStack(spacing: 6) {
+                    if hasNotes {
+                        TurnaPillButton(
+                            String(localized: "about.whatsNew.view", defaultValue: "View"),
+                            size: .compact,
+                            prominence: .secondary,
+                            action: {
+                                let expand = {
+                                    updater.dismissJustUpdated()
+                                    isWhatsNewExpanded = true
+                                }
+                                if reduceMotion {
+                                    expand()
+                                } else {
+                                    withAnimation(.easeInOut(duration: 0.16), expand)
+                                }
+                            }
+                        )
+                    }
+
+                    Button {
                         if reduceMotion {
                             updater.dismissJustUpdated()
                         } else {
@@ -496,170 +601,397 @@ struct SettingsAndDiagnosticsView: View {
                                 updater.dismissJustUpdated()
                             }
                         }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(
+                                isDismissBannerHovered
+                                    ? TurnaDesignPalette.inkPrimary
+                                    : TurnaDesignPalette.inkTertiary
+                            )
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
-                )
+                    .buttonStyle(.plain)
+                    .help(String(localized: "Dismiss"))
+                    .accessibilityLabel(String(localized: "Dismiss"))
+                    .onHover { isDismissBannerHovered = $0 }
+                }
             }
-            .padding(.horizontal, 16)
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
             .padding(.vertical, 12)
+            .frame(minHeight: TurnaDesignMetrics.minRowHeight)
         }
     }
 
-    // MARK: 4.2 Unified About & Updates Card
+    private func availableUpdateNotesCard(
+        update: AvailableUpdate,
+        notes: String,
+        digest: ReleaseNotesDigest
+    ) -> some View {
+        let summary = categorySummary(for: digest)
 
-    private var aboutAndUpdatesTraySection: some View {
-        let digest = installedNotesDigest
-        let hasWhatsNew = !digest.isEmpty
-        // Observe checker.channel and local tick so SwiftUI updates when channel switches.
-        let _ = checker.channel
-        let _ = channelRefreshTick
-        let activeChannel = TurnaUpdates.selectedChannel
+        return TurnaSettingsTray {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "What's New in \(update.version.releaseVersionString)"))
+                        .font(.system(size: 13.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
 
-        return VStack(alignment: .leading, spacing: 12) {
-            sectionTitle(String(localized: "About & Updates"))
-
-            TurnaSettingsTray {
-                HStack(spacing: 12) {
-                    if let appIcon = NSApplication.shared.applicationIconImage {
-                        Image(nsImage: appIcon)
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: 36, height: 36)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .accessibilityHidden(true)
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(verbatim: "Turna")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-                            if let channel = runningPrereleaseChannel {
-                                prereleaseChannelBadge(channel)
-                            }
-                        }
-
-                        Text(verbatim: versionDisplayString)
+                    if let summary {
+                        Text(verbatim: summary)
                             .font(.system(size: 12))
                             .monospacedDigit()
                             .foregroundStyle(TurnaDesignPalette.inkTertiary)
                     }
+                }
+
+                Spacer(minLength: 12)
+
+                releaseNotesExternalLink(String(localized: "Release notes"))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(minHeight: TurnaDesignMetrics.minRowHeight)
+
+            TurnaSettingsHairline()
+
+            releaseNotesBody(notes: notes, digest: digest)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: 4.2 Version Information Rows
+
+    private var identityHeaderRow: some View {
+        HStack(spacing: 14) {
+            if let appIcon = NSApplication.shared.applicationIconImage {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 56, height: 56)
+                    .accessibilityHidden(true)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(verbatim: "Turna")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
+
+                    if let channel = runningPrereleaseChannel {
+                        prereleaseChannelBadge(channel)
+                    }
+                }
+
+                Text(String(localized: "Version \(installedVersionText) (\(installedBuildText))"))
+                    .font(.system(size: 13, weight: .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(TurnaDesignPalette.inkSecondary)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func whatsNewRow(notes: String, digest: ReleaseNotesDigest) -> some View {
+        let summary = categorySummary(for: digest)
+        let rowTitle = String(localized: "What's New in \(installedVersionText)")
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if reduceMotion {
+                    isWhatsNewExpanded.toggle()
+                } else {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isWhatsNewExpanded.toggle()
+                    }
+                }
+            } label: {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(rowTitle)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(TurnaDesignPalette.inkPrimary)
+
+                        if let summary {
+                            Text(verbatim: summary)
+                                .font(.system(size: 12))
+                                .monospacedDigit()
+                                .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                        }
+                    }
 
                     Spacer(minLength: 12)
 
-                    TurnaPillButton(
-                        String(localized: "GitHub Releases"),
-                        size: .standard,
-                        prominence: .secondary,
-                        action: { NSWorkspace.shared.open(TurnaUpdates.releasesURL) }
-                    )
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                        .rotationEffect(.degrees(isWhatsNewExpanded ? 90 : 0))
+                        .animation(
+                            reduceMotion ? nil : .easeInOut(duration: 0.16),
+                            value: isWhatsNewExpanded
+                        )
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .frame(minHeight: TurnaDesignMetrics.minRowHeight)
-
-                if hasWhatsNew {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button {
-                            if reduceMotion {
-                                isWhatsNewExpanded.toggle()
-                            } else {
-                                withAnimation(.easeInOut(duration: 0.16)) {
-                                    isWhatsNewExpanded.toggle()
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Text(String(localized: "What's New"))
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-                                Spacer(minLength: 12)
-
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
-                                    .rotationEffect(.degrees(isWhatsNewExpanded ? 90 : 0))
-                                    .animation(
-                                        reduceMotion ? nil : .easeInOut(duration: 0.16),
-                                        value: isWhatsNewExpanded
-                                    )
-                                    .accessibilityHidden(true)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                            .frame(maxWidth: .infinity, minHeight: TurnaDesignMetrics.minRowHeight, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if isWhatsNewExpanded {
-                            TurnaReleaseNotesDigestView(digest: digest)
-                                .padding(.horizontal, 16)
-                                .padding(.top, 2)
-                                .padding(.bottom, 14)
-                        }
-                    }
-                    .overlay(alignment: .top) {
-                        TurnaSettingsHairline()
+                .frame(maxWidth: .infinity, minHeight: TurnaDesignMetrics.minRowHeight, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onKeyPress(.leftArrow) {
+                guard isWhatsNewExpanded else { return .ignored }
+                if reduceMotion {
+                    isWhatsNewExpanded = false
+                } else {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isWhatsNewExpanded = false
                     }
                 }
-
-                updateStatusArea
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, minHeight: TurnaDesignMetrics.minRowHeight, alignment: .leading)
-                    .overlay(alignment: .top) {
-                        TurnaSettingsHairline()
+                return .handled
+            }
+            .onKeyPress(.rightArrow) {
+                guard !isWhatsNewExpanded else { return .ignored }
+                if reduceMotion {
+                    isWhatsNewExpanded = true
+                } else {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isWhatsNewExpanded = true
                     }
-
-                TurnaSettingsRow(
-                    String(localized: "Update Channel"),
-                    subtitle: activeChannel.detail(runningVersion: checker.currentVersion),
-                    showTopDivider: true
-                ) {
-                    TurnaSegmentedPicker(
-                        String(localized: "Update Channel"),
-                        selection: Binding(
-                            get: {
-                                let _ = checker.channel
-                                let _ = channelRefreshTick
-                                return TurnaUpdates.selectedChannel
-                            },
-                            set: { newChannel in
-                                TurnaUpdates.selectedChannel = newChannel
-                                channelRefreshTick &+= 1
-                            }
-                        ),
-                        options: UpdateChannel.allCases.map { channel in
-                            TurnaSegmentOption(channel.displayName, value: channel)
-                        },
-                        isDisabled: isUpdaterBusy
-                    )
                 }
+                return .handled
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(rowTitle)
+            .accessibilityValue(
+                isWhatsNewExpanded
+                    ? String(localized: "Expanded")
+                    : String(localized: "Collapsed")
+            )
 
-                TurnaSettingsRow(
-                    String(localized: "Automatic Updates"),
-                    showTopDivider: true
-                ) {
-                    Toggle(
-                        String(localized: "Automatic Updates"),
-                        isOn: Binding(
-                            get: {
-                                let _ = autoUpdateRefreshTick
-                                return TurnaUpdates.isAutoUpdateEnabled
-                            },
-                            set: { newValue in
-                                TurnaUpdates.isAutoUpdateEnabled = newValue
-                                autoUpdateRefreshTick &+= 1
-                            }
+            if isWhatsNewExpanded {
+                VStack(alignment: .leading, spacing: 14) {
+                    releaseNotesBody(notes: notes, digest: digest)
+                    releaseNotesExternalLink(String(localized: "All release notes"))
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var softwareUpdateRow: some View {
+        let _ = autoUpdateRefreshTick
+        let autoUpdate = TurnaUpdates.isAutoUpdateEnabled
+
+        return HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(String(localized: "Software update"))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(TurnaDesignPalette.inkPrimary)
+
+                updateStateSubtitle(autoUpdateEnabled: autoUpdate)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 8) {
+                if case .ready(let ready) = updater.phase {
+                    if case .available(let update) = checker.state,
+                       update.version > ready.version,
+                       !autoUpdate
+                    {
+                        TurnaPillButton(
+                            String(localized: "Update"),
+                            size: .standard,
+                            prominence: .secondary,
+                            action: { TurnaUpdates.prepareAvailableUpdate() }
                         )
+                    }
+
+                    TurnaPillButton(
+                        String(localized: "Restart now"),
+                        size: .standard,
+                        prominence: .primary,
+                        action: { TurnaUpdates.installUpdateNow() }
                     )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                } else if case .available = checker.state,
+                          (!autoUpdate || isUpdaterFailed),
+                          !isUpdaterBusy
+                {
+                    TurnaPillButton(
+                        String(localized: "Update"),
+                        size: .standard,
+                        prominence: .primary,
+                        action: { TurnaUpdates.prepareAvailableUpdate() }
+                    )
+                } else {
+                    TurnaPillButton(
+                        checker.isChecking
+                            ? String(localized: "Checking…")
+                            : String(localized: "Check now"),
+                        size: .standard,
+                        prominence: .secondary,
+                        isDisabled: checker.isChecking || checker.state == .unsupported || isUpdaterBusy,
+                        action: {
+                            Task {
+                                await TurnaUpdates.checkForUpdatesNow()
+                            }
+                        }
+                    )
                 }
             }
+            .fixedSize()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: TurnaDesignMetrics.minRowHeight, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func updateStateSubtitle(autoUpdateEnabled: Bool) -> some View {
+        if checker.state == .checking {
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(TurnaDesignPalette.primaryActionFill)
+
+                Text(String(localized: "Checking for updates…"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
+            }
+        } else {
+            switch updater.phase {
+            case .downloading(let fraction):
+                let clamped = min(max(fraction, 0), 1)
+                let pct = Int((clamped * 100.0).rounded())
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(String(localized: "Downloading update… \(pct)%"))
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(TurnaDesignPalette.inkTertiary)
+
+                    ProgressView(value: clamped)
+                        .progressViewStyle(.linear)
+                        .controlSize(.small)
+                        .tint(TurnaDesignPalette.primaryActionFill)
+                        .frame(maxWidth: 180)
+                }
+
+            case .verifying, .installing:
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(TurnaDesignPalette.primaryActionFill)
+
+                    Text(verbatim: updater.phase.localizedStatusText ?? "")
+                        .font(.system(size: 12))
+                        .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                }
+
+            case .ready:
+                Text(verbatim: updater.phase.localizedStatusText ?? "")
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(TurnaDesignPalette.primaryActionFill)
+
+            case .failed(let error):
+                if case .available = checker.state {
+                    updateErrorSubtitle(error.localizedMessage, isPending: false)
+                } else {
+                    checkerStateSubtitle(autoUpdateEnabled: autoUpdateEnabled)
+                }
+
+            case .idle:
+                checkerStateSubtitle(autoUpdateEnabled: autoUpdateEnabled)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func checkerStateSubtitle(autoUpdateEnabled: Bool) -> some View {
+        switch checker.state {
+        case .checking:
+            EmptyView()
+
+        case .idle, .upToDate:
+            if let lastCheckedAt = checker.lastCheckedAt {
+                TimelineView(.everyMinute) { context in
+                    Group {
+                        if context.date.timeIntervalSince(lastCheckedAt) < 60 {
+                            if autoUpdateEnabled {
+                                Text(String(localized: "Checks for new versions a few times a day. Checked just now."))
+                            } else {
+                                Text(String(localized: "Automatic checks are off. Checked just now."))
+                            }
+                        } else {
+                            let relative = relativeTimestamp(for: lastCheckedAt, relativeTo: context.date)
+                            if autoUpdateEnabled {
+                                Text(String(localized: "Checks for new versions a few times a day. Checked \(relative)."))
+                            } else {
+                                Text(String(localized: "Automatic checks are off. Checked \(relative)."))
+                            }
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(
+                    autoUpdateEnabled
+                        ? String(localized: "Checks for new versions a few times a day. Not checked yet.")
+                        : String(localized: "Automatic checks are off. Not checked yet.")
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+        case .available:
+            Text(verbatim: checker.state.localizedStatusText)
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(TurnaDesignPalette.primaryActionFill)
+
+        case .pendingDigest:
+            updateErrorSubtitle(checker.state.localizedStatusText, isPending: true)
+
+        case .failed(let error):
+            updateErrorSubtitle(error.localizedMessage, isPending: false)
+
+        case .unsupported:
+            Text(verbatim: checker.state.localizedStatusText)
+                .font(.system(size: 12))
+                .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func updateErrorSubtitle(_ message: String, isPending: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: message)
+                .font(.system(size: 12))
+                .foregroundStyle(
+                    isPending
+                        ? TurnaDesignPalette.warningAmber
+                        : TurnaDesignPalette.criticalCoral
+                )
+                .fixedSize(horizontal: false, vertical: true)
+
+            releaseNotesExternalLink(String(localized: "Open Releases"))
         }
     }
 
@@ -686,445 +1018,130 @@ struct SettingsAndDiagnosticsView: View {
             .background(Capsule().fill(background))
     }
 
-    @ViewBuilder
-    private var updateStatusArea: some View {
-        switch updater.phase {
-        case .installing:
-            updateProgressRow(String(localized: "Installing update…"))
-        case .verifying:
-            updateProgressRow(String(localized: "Verifying update…"))
-        case .downloading(let fraction):
-            downloadingUpdateView(fraction: fraction)
-        case .ready(let update):
-            readyUpdateView(update: update)
-        case .idle:
-            checkerStatusView(updaterError: nil)
-        case .failed(let error):
-            checkerStatusView(updaterError: localizedUpdateError(error))
-        }
-    }
-
-    private func updateProgressRow(_ title: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-
-            Text(title)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 28)
-    }
-
-    private func downloadingUpdateView(fraction: Double) -> some View {
-        let clamped = min(max(fraction, 0), 1)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(String(localized: "Downloading update…"))
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-                Spacer(minLength: 8)
-
-                Text(verbatim: "\(Int((clamped * 100.0).rounded()))%")
-                    .font(.system(size: 12, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
-            }
-
-            ProgressView(value: clamped)
-                .progressViewStyle(.linear)
-        }
-    }
-
-    private func readyUpdateView(update: AvailableUpdate) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "Version \(update.version.releaseVersionString) is ready to install"))
-                        .font(.system(size: 13.5, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-                    if update.feed.size > 0 {
-                        Text(verbatim: Self.formattedByteCount(update.feed.size))
-                            .font(.system(size: 11.5))
-                            .monospacedDigit()
-                            .foregroundStyle(TurnaDesignPalette.inkTertiary)
-                    }
-                }
-
-                Spacer(minLength: 12)
-
-                TurnaPillButton(
-                    String(localized: "Restart to Update"),
-                    size: .standard,
-                    prominence: .primary,
-                    action: { TurnaUpdates.installUpdateNow() }
-                )
-            }
-
-            releaseNotesPreview(for: update.feed.notes)
-        }
-    }
-
-    @ViewBuilder
-    private func checkerStatusView(updaterError: String?) -> some View {
-        switch checker.state {
-        case .unsupported:
-            Text(String(localized: "Updates require a Developer ID signed Release build."))
-                .font(.system(size: 12.5))
-                .foregroundStyle(TurnaDesignPalette.inkTertiary)
-                .frame(minHeight: 28, alignment: .leading)
-
-        case .checking:
-            updateProgressRow(String(localized: "Checking for updates…"))
-
-        case .available(let update):
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(String(localized: "Version \(update.version.releaseVersionString) is available"))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-                        if update.feed.size > 0 {
-                            Text(verbatim: Self.formattedByteCount(update.feed.size))
-                                .font(.system(size: 11.5))
-                                .monospacedDigit()
-                                .foregroundStyle(TurnaDesignPalette.inkTertiary)
-                        }
-                    }
-
-                    Spacer(minLength: 12)
-
-                    HStack(spacing: 8) {
-                        TurnaPillButton(
-                            String(localized: "Check Again"),
-                            size: .standard,
-                            prominence: .secondary,
-                            action: {
-                                Task {
-                                    await checker.checkNow()
-                                }
-                            }
-                        )
-
-                        TurnaPillButton(
-                            updaterError != nil
-                                ? String(localized: "Retry Download")
-                                : String(localized: "Download Update"),
-                            size: .standard,
-                            prominence: .primary,
-                            action: { TurnaUpdates.prepareAvailableUpdate() }
-                        )
-                    }
-                }
-
-                if let updaterError {
-                    updateWarningBlock(updaterError, includeOpenReleases: true)
-                }
-
-                releaseNotesPreview(for: update.feed.notes)
-            }
-
-        case .upToDate:
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(TurnaDesignPalette.semanticOK)
-                                .frame(width: 6, height: 6)
-                                .accessibilityHidden(true)
-
-                            Text(String(localized: "Turna is up to date"))
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(TurnaDesignPalette.inkPrimary)
-                        }
-
-                        lastCheckedCaption
-                    }
-
-                    Spacer(minLength: 12)
-
-                    TurnaPillButton(
-                        String(localized: "Check for Updates"),
-                        size: .standard,
-                        prominence: .secondary,
-                        action: {
-                            Task {
-                                await checker.checkNow()
-                            }
-                        }
-                    )
-                }
-
-                if let updaterError {
-                    updateWarningBlock(updaterError, includeOpenReleases: true)
-                }
-            }
-
-        case .pendingDigest:
-            VStack(alignment: .leading, spacing: 10) {
-                updateWarningBlock(
-                    String(localized: "A new release is still being finalized. Try again in a moment."),
-                    includeOpenReleases: false
-                )
-
-                HStack(spacing: 8) {
-                    TurnaPillButton(
-                        String(localized: "Try Again"),
-                        size: .standard,
-                        prominence: .secondary,
-                        action: {
-                            Task {
-                                await checker.checkNow()
-                            }
-                        }
-                    )
-
-                    TurnaPillButton(
-                        String(localized: "Open Releases"),
-                        size: .standard,
-                        prominence: .secondary,
-                        action: { NSWorkspace.shared.open(TurnaUpdates.releasesURL) }
-                    )
-                }
-            }
-
-        case .failed(let error):
-            VStack(alignment: .leading, spacing: 10) {
-                updateWarningBlock(localizedUpdateError(error), includeOpenReleases: false)
-
-                HStack(spacing: 8) {
-                    TurnaPillButton(
-                        String(localized: "Try Again"),
-                        size: .standard,
-                        prominence: .secondary,
-                        action: {
-                            Task {
-                                await checker.checkNow()
-                            }
-                        }
-                    )
-
-                    TurnaPillButton(
-                        String(localized: "Open Releases"),
-                        size: .standard,
-                        prominence: .secondary,
-                        action: { NSWorkspace.shared.open(TurnaUpdates.releasesURL) }
-                    )
-                }
-            }
-
-        case .idle:
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(String(localized: "Check for newer versions of Turna."))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-                        lastCheckedCaption
-                    }
-
-                    Spacer(minLength: 12)
-
-                    TurnaPillButton(
-                        String(localized: "Check for Updates"),
-                        size: .standard,
-                        prominence: .secondary,
-                        action: {
-                            Task {
-                                await checker.checkNow()
-                            }
-                        }
-                    )
-                }
-
-                if let updaterError {
-                    updateWarningBlock(updaterError, includeOpenReleases: true)
-                }
-            }
-        }
-    }
-
-    private func updateWarningBlock(_ message: String, includeOpenReleases: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11))
-                    .padding(.top, 2)
+    private func releaseNotesExternalLink(_ title: String) -> some View {
+        Link(destination: TurnaUpdates.releasesURL) {
+            HStack(spacing: 4) {
+                Text(title)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10.5, weight: .semibold))
                     .accessibilityHidden(true)
-
-                Text(verbatim: message)
-                    .font(.system(size: 12, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 0)
             }
-            .foregroundStyle(TurnaDesignPalette.warningAmber)
-
-            if includeOpenReleases {
-                TurnaPillButton(
-                    String(localized: "Open Releases"),
-                    size: .compact,
-                    prominence: .secondary,
-                    action: { NSWorkspace.shared.open(TurnaUpdates.releasesURL) }
-                )
-            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(TurnaDesignPalette.primaryActionFill)
         }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
-    private var lastCheckedCaption: some View {
-        if let lastCheckedAt = checker.lastCheckedAt {
-            TimelineView(.everyMinute) { context in
-                Group {
-                    if context.date.timeIntervalSince(lastCheckedAt) < 60 {
-                        Text(String(localized: "Last checked just now"))
-                    } else {
-                        Text(String(localized: "Last checked \(relativeTimestamp(for: lastCheckedAt, relativeTo: context.date))"))
-                    }
-                }
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(TurnaDesignPalette.inkTertiary)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func releaseNotesPreview(for rawNotes: String) -> some View {
-        let selected = ReleaseNotesDigest.selectedNotes(rawNotes, languageCode: preferredLanguageCode)
-        let digest = ReleaseNotesDigest.parse(selected)
-        let trimmedFallback = selected?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-        if !digest.isEmpty {
+    private func releaseNotesBody(notes: String, digest: ReleaseNotesDigest) -> some View {
+        if digest.isStructuredOnly {
             TurnaReleaseNotesDigestView(digest: digest)
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(TurnaDesignPalette.podFill)
-                )
-        } else if !trimmedFallback.isEmpty {
-            Text(verbatim: trimmedFallback)
-                .font(.system(size: 12))
-                .foregroundStyle(TurnaDesignPalette.inkSecondary)
-                .lineSpacing(2.5)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(TurnaDesignPalette.podFill)
-                )
+        } else {
+            fallbackReleaseNotes(notes)
         }
     }
 
-    // MARK: 4.3 Local Data & Diagnostics Tray
+    private func fallbackReleaseNotes(_ notes: String) -> some View {
+        var lines = notes.split(separator: "\n", omittingEmptySubsequences: false)
+        if let heading = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+           lines[heading].trimmingCharacters(in: .whitespaces).hasPrefix("## Turna ")
+        {
+            lines.remove(at: heading)
+        }
+        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeFirst()
+        }
 
-    private var localDataAndDiagnosticsTraySection: some View {
-        let formattedBytes = Self.formattedByteCount(Int64(max(0, viewModel.diagnosticLogDiskBytes)))
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                let text = line.trimmingCharacters(in: .whitespaces)
+                if text.hasPrefix("#### ") {
+                    inlineReleaseText(String(text.dropFirst(5)))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
+                        .padding(.top, index == 0 ? 0 : 6)
+                } else if text.hasPrefix("### ") {
+                    inlineReleaseText(String(text.dropFirst(4)))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
+                        .padding(.top, index == 0 ? 0 : 6)
+                } else if text.hasPrefix("## ") {
+                    inlineReleaseText(String(text.dropFirst(3)))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
+                        .padding(.top, index == 0 ? 0 : 6)
+                } else if let bullet = fallbackBulletText(from: text) {
+                    HStack(alignment: .top, spacing: 7) {
+                        Circle()
+                            .fill(TurnaDesignPalette.inkTertiary)
+                            .frame(width: 3.5, height: 3.5)
+                            .padding(.top, 6)
+                            .accessibilityHidden(true)
 
-        return VStack(alignment: .leading, spacing: 12) {
-            sectionTitle(String(localized: "Local Data & Diagnostics"))
-
-            VStack(alignment: .leading, spacing: 10) {
-                TurnaSettingsTray {
-                    TurnaSettingsRow(
-                        String(localized: "Scan Local Logins & Supported Tools"),
-                        subtitle: String(
-                            localized: "Read-only discovery of local Claude, Codex, and Antigravity CLI logins and compatible switchers."
-                        ),
-                        showTopDivider: false
-                    ) {
-                        TurnaPillButton(
-                            String(localized: "Scan"),
-                            size: .standard,
-                            prominence: .secondary,
-                            action: { viewModel.openImportWizardAndRescan() }
-                        )
+                        inlineReleaseText(bullet)
+                            .lineSpacing(2.5)
                     }
-
-                    TurnaSettingsRow(
-                        String(localized: "Export Redacted Diagnostics"),
-                        subtitle: String(localized: "Saves bounded local logs with tokens, secrets, email addresses, and personal paths removed."),
-                        showTopDivider: true
-                    ) {
-                        TurnaPillButton(
-                            isExportingDiagnostics
-                                ? String(localized: "Exporting…")
-                                : String(localized: "Export…"),
-                            size: .standard,
-                            prominence: .secondary,
-                            isDisabled: isExportingDiagnostics,
-                            action: { exportRedactedDiagnostics() }
-                        )
-                    }
-
-                    TurnaSettingsRow(
-                        String(localized: "Local Diagnostic Logs"),
-                        subtitle: String(
-                            localized: "Automatically caps log size and redacts tokens, emails, and personal paths · \(formattedBytes)"
-                        ),
-                        showTopDivider: true
-                    ) {
-                        HStack(spacing: 8) {
-                            if isConfirmingClearLogs {
-                                TurnaPillButton(
-                                    String(localized: "Cancel"),
-                                    size: .standard,
-                                    prominence: .secondary,
-                                    isDisabled: isClearingLogs,
-                                    action: { isConfirmingClearLogs = false }
-                                )
-
-                                HoverDangerPillButton(
-                                    isClearingLogs
-                                        ? String(localized: "Clearing…")
-                                        : String(localized: "Confirm Clear"),
-                                    size: .standard,
-                                    isDisabled: isClearingLogs,
-                                    action: { clearLogs() }
-                                )
-                            } else {
-                                TurnaPillButton(
-                                    String(localized: "Show in Finder"),
-                                    size: .standard,
-                                    prominence: .secondary,
-                                    action: { viewModel.revealLogsInFinder() }
-                                )
-
-                                HoverDangerPillButton(
-                                    isClearingLogs
-                                        ? String(localized: "Clearing…")
-                                        : String(localized: "Clear Logs"),
-                                    size: .standard,
-                                    isDisabled: isClearingLogs,
-                                    action: { isConfirmingClearLogs = true }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if let diagnosticsFeedback {
-                    TurnaCalmBanner(
-                        severity: diagnosticsFeedback.severity,
-                        text: diagnosticsFeedback.text,
-                        actionTitle: String(localized: "Dismiss"),
-                        onAction: { self.diagnosticsFeedback = nil }
-                    )
+                } else if text.isEmpty {
+                    Color.clear.frame(height: 4)
+                } else {
+                    inlineReleaseText(text)
                 }
             }
         }
+        .font(.system(size: 12))
+        .foregroundStyle(TurnaDesignPalette.inkSecondary)
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func fallbackBulletText(from text: String) -> String? {
+        for prefix in ["- ", "* ", "• ", "– ", "— "] {
+            if text.hasPrefix(prefix) {
+                return String(text.dropFirst(prefix.count))
+            }
+        }
+        return nil
+    }
+
+    private func inlineReleaseText(_ source: String) -> Text {
+        let attributed = (try? AttributedString(
+            markdown: source,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+        )) ?? AttributedString(source)
+        return Text(attributed)
+    }
+
+    private func categorySummary(for digest: ReleaseNotesDigest) -> String? {
+        guard digest.isStructuredOnly else { return nil }
+        var parts: [String] = []
+        let newFeatures = digest.count(for: .newFeatures)
+        if newFeatures > 0 {
+            parts.append(
+                newFeatures == 1
+                    ? String(localized: "1 new feature")
+                    : String(localized: "\(newFeatures) new features")
+            )
+        }
+        let refinements = digest.count(for: .refinements)
+        if refinements > 0 {
+            parts.append(
+                refinements == 1
+                    ? String(localized: "1 refinement")
+                    : String(localized: "\(refinements) refinements")
+            )
+        }
+        let bugFixes = digest.count(for: .bugFixes)
+        if bugFixes > 0 {
+            parts.append(
+                bugFixes == 1
+                    ? String(localized: "1 fix")
+                    : String(localized: "\(bugFixes) fixes")
+            )
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     // MARK: - Helpers
@@ -1137,6 +1154,11 @@ struct SettingsAndDiagnosticsView: View {
     }
 
     private var preferredLanguageCode: String {
+        if let preferred = Bundle.main.preferredLocalizations.first,
+           preferred.lowercased().hasPrefix("zh")
+        {
+            return "zh-Hans"
+        }
         if let first = Locale.preferredLanguages.first,
            first.lowercased().hasPrefix("zh")
         {
@@ -1152,12 +1174,11 @@ struct SettingsAndDiagnosticsView: View {
         return TurnaUpdates.bundleReleaseVersionString()
     }
 
-    private var versionDisplayString: String {
+    private var installedBuildText: String {
         if let version = checker.currentVersion {
-            return "v\(version.releaseVersionString) (\(version.build))"
+            return String(version.build)
         }
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
-        return "v\(installedVersionText) (\(build))"
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
     }
 
     private var runningPrereleaseChannel: UpdateChannel? {
@@ -1165,6 +1186,19 @@ struct SettingsAndDiagnosticsView: View {
             return nil
         }
         return channel
+    }
+
+    private var activeAvailableUpdate: AvailableUpdate? {
+        switch (updater.phase, checker.state) {
+        case (.ready(let ready), .available(let available)) where available.version > ready.version:
+            return available
+        case (.ready(let ready), _):
+            return ready
+        case (_, .available(let available)):
+            return available
+        default:
+            return nil
+        }
     }
 
     private var isUpdaterBusy: Bool {
@@ -1176,23 +1210,38 @@ struct SettingsAndDiagnosticsView: View {
         }
     }
 
+    private var isUpdaterFailed: Bool {
+        if case .failed = updater.phase {
+            return true
+        }
+        return false
+    }
+
+    private func noticeMatchesInstalledVersion(_ notice: UpdateNotice) -> Bool {
+        ReleaseNotesDigest.matchesInstalledVersion(
+            notice.version,
+            installed: checker.currentVersion,
+            fallbackVersionText: installedVersionText
+        )
+    }
+
+    private var matchingJustUpdatedNotice: UpdateNotice? {
+        guard let notice = updater.justUpdated,
+              noticeMatchesInstalledVersion(notice)
+        else {
+            return nil
+        }
+        return notice
+    }
+
     private var storedInstalledNotes: String? {
         if let stored = updater.installedReleaseNotes,
-           ReleaseNotesDigest.matchesInstalledVersion(
-               stored.version,
-               installed: checker.currentVersion,
-               fallbackVersionText: installedVersionText
-           ),
+           noticeMatchesInstalledVersion(stored),
            !stored.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             return stored.notes
         }
-        if let notice = updater.justUpdated,
-           ReleaseNotesDigest.matchesInstalledVersion(
-               notice.version,
-               installed: checker.currentVersion,
-               fallbackVersionText: installedVersionText
-           ),
+        if let notice = matchingJustUpdatedNotice,
            !notice.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             return notice.notes
@@ -1200,209 +1249,265 @@ struct SettingsAndDiagnosticsView: View {
         return nil
     }
 
-    private var installedNotesDigest: ReleaseNotesDigest {
-        let resolved = ReleaseNotesDigest.resolvedNotes(
+    private var currentVersionNotes: String {
+        ReleaseNotesDigest.resolvedNotes(
             remoteNotes: storedInstalledNotes,
             bundledChangelog: TurnaUpdates.bundledChangelogText(),
             versionText: installedVersionText,
             languageCode: preferredLanguageCode
-        )
-        return ReleaseNotesDigest.parse(resolved)
+        ) ?? ""
     }
 
-    private func bannerSummaryBullets(for notice: UpdateNotice) -> [String] {
-        let resolved = ReleaseNotesDigest.resolvedNotes(
-            remoteNotes: notice.notes,
-            bundledChangelog: TurnaUpdates.bundledChangelogText(),
-            versionText: notice.version,
+    private var availableUpdateNotes: String {
+        ReleaseNotesDigest.selectedNotes(
+            activeAvailableUpdate?.feed.notes,
             languageCode: preferredLanguageCode
-        )
-        let digest = ReleaseNotesDigest.parse(resolved)
-        if !digest.isEmpty {
-            return Array(digest.sections.flatMap(\.bullets).prefix(2))
-        }
-        if let firstLine = resolved?
-            .split(separator: "\n")
-            .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-            .first(where: { !$0.isEmpty })
-        {
-            return [firstLine]
-        }
-        return []
+        ) ?? ""
     }
 
     private func relativeTimestamp(for date: Date, relativeTo now: Date) -> String {
         Self.relativeDateFormatter.locale = locale
         return Self.relativeDateFormatter.localizedString(for: min(date, now), relativeTo: now)
     }
+}
 
-    private static func formattedByteCount(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+// MARK: - Top-Trailing Porcelain Sticky Status Pills (About Page)
+
+struct TurnaAboutStickyPills: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isActionHovered = false
+
+    private var checker: UpdateChecker { TurnaUpdates.checker }
+    private var updater: AppUpdater { TurnaUpdates.updater }
+
+    private var installedVersionText: String {
+        if let version = checker.currentVersion {
+            return version.releaseVersionString
+        }
+        return TurnaUpdates.bundleReleaseVersionString()
     }
 
-    private func localizedUpdateError(_ error: UpdateError) -> String {
-        switch error {
-        case .unsupportedEnvironment:
-            return String(localized: "Updates are only supported in Developer ID signed builds.")
-        case .missingBundleVersion:
-            return String(localized: "Could not determine the installed version of Turna.")
-        case .invalidResponse:
-            return String(localized: "Could not check for updates.")
-        case .httpStatus(let code):
-            return String(localized: "Update check failed (HTTP \(code)).")
-        case .decodingFailed:
-            return String(localized: "Could not read update information.")
-        case .networkFailure(let detail):
-            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? String(localized: "Could not check for updates.") : trimmed
-        case .pendingDigest:
-            return String(localized: "A new release is still being finalized. Try again in a moment.")
-        case .allSourcesFailed(let errors):
-            return errors.first.map(localizedUpdateError) ?? String(localized: "Could not check for updates.")
-        case .cancelled:
-            return String(localized: "Update cancelled.")
-        case .disallowedDownloadURL:
-            return String(localized: "The update download URL is not trusted.")
-        case .disallowedRedirect:
-            return String(localized: "The update download redirected to an untrusted host.")
-        case .downloadFailed(let statusCode):
-            if let statusCode {
-                return String(localized: "Update download failed (HTTP \(statusCode)).")
-            }
-            return String(localized: "Update download failed.")
-        case .allDownloadMirrorsFailed(let errors):
-            return errors.last.map(localizedUpdateError) ?? String(localized: "Update download failed.")
-        case .fileSizeMismatch:
-            return String(localized: "The downloaded update size did not match.")
-        case .checksumMismatch:
-            return String(localized: "The downloaded update failed its checksum check.")
-        case .diskImageAttachFailed:
-            return String(localized: "The downloaded disk image could not be opened.")
-        case .missingAppBundleInDiskImage:
-            return String(localized: "The disk image does not contain Turna.app.")
-        case .extractionFailed:
-            return String(localized: "The update could not be copied.")
-        case .verificationTimedOut:
-            return String(localized: "An update verification step timed out.")
-        case .unsignedBundle:
-            return String(localized: "The downloaded app is not signed.")
-        case .invalidSigningRequirement:
-            return String(localized: "Could not build the update code-signing requirement.")
-        case .invalidCodeSignature:
-            return String(localized: "The downloaded app signature is not valid for Turna.")
-        case .gatekeeperRejected:
-            return String(localized: "Gatekeeper did not accept the downloaded update.")
-        case .bundleIdentifierMismatch:
-            return String(localized: "The downloaded app bundle identifier did not match Turna.")
-        case .bundleVersionMismatch:
-            return String(localized: "The downloaded app version did not match the update feed.")
-        case .destinationNotWritable(let path):
-            let url = URL(fileURLWithPath: path).standardizedFileURL
-            if url.path == "/Applications" || url.deletingLastPathComponent().path == "/Applications" {
-                return String(
-                    localized: "Turna lacks permission to write to /Applications. Update manually from the download page."
-                )
-            }
-            return String(
-                localized: "Turna cannot update itself in this folder. Move it to Applications or update manually."
-            )
-        case .stagingFailed:
-            return String(localized: "Could not prepare the update for installation.")
-        case .backupFailed:
-            return String(localized: "Could not back up the current Turna app before updating.")
-        case .swapFailed:
-            return String(localized: "Could not replace the current Turna app with the update.")
-        case .rollbackFailed:
-            return String(
-                localized: "Could not restore the previous Turna app after a failed update. Update manually from the download page."
-            )
-        case .relaunchTimedOut:
-            return String(localized: "The update could not restart Turna.")
-        case .installHelperFailed:
-            return String(localized: "Could not start the update installer.")
-        case .ioFailure(let detail):
-            let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? String(localized: "Update failed due to a file system error.") : trimmed
+    var body: some View {
+        HStack(spacing: 8) {
+            identityPill
+            updateStatusPill
         }
     }
 
-    private func exportRedactedDiagnostics() {
-        guard !isExportingDiagnostics else { return }
-        isExportingDiagnostics = true
-        diagnosticsFeedback = nil
-
-        exportTask?.cancel()
-        exportTask = Task { @MainActor in
-            defer {
-                isExportingDiagnostics = false
-                exportTask = nil
+    private var identityPill: some View {
+        HStack(spacing: 6) {
+            if let appIcon = NSApplication.shared.applicationIconImage {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
             }
 
-            let diagnosticsText = await viewModel.exportRedactedDiagnostics()
-            guard !Task.isCancelled else { return }
+            Text(verbatim: "v\(installedVersionText)")
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(TurnaDesignPalette.inkPrimary)
+                .lineLimit(1)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .frame(height: TurnaDesignMetrics.standardPillHeight)
+        .background(Capsule().fill(TurnaDesignPalette.pillRailFill))
+        .overlay(
+            Capsule()
+                .strokeBorder(TurnaDesignPalette.pillRailBorder, lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: "Turna \(installedVersionText)"))
+    }
 
-            let panel = NSSavePanel()
-            panel.title = String(localized: "Export Redacted Diagnostics")
-            panel.nameFieldStringValue = "turna-diagnostics.txt"
-            panel.allowedContentTypes = [.plainText]
-            panel.canCreateDirectories = true
-            panel.isExtensionHidden = false
-            activeSavePanel?.cancel(nil)
-            activeSavePanel = panel
-            defer {
-                if activeSavePanel === panel {
-                    activeSavePanel = nil
+    @ViewBuilder
+    private var updateStatusPill: some View {
+        if checker.state == .checking {
+            progressStatusPill(String(localized: "Checking…"))
+        } else {
+            switch updater.phase {
+            case .downloading(let fraction):
+                let clamped = min(max(fraction, 0), 1)
+                let pct = Int((clamped * 100.0).rounded())
+                progressStatusPill(String(localized: "Downloading update… \(pct)%"))
+
+            case .verifying, .installing:
+                progressStatusPill(updater.phase.localizedStatusText ?? "")
+
+            case .ready(let ready):
+                interactiveActionPill(
+                    title: String(localized: "Restart now"),
+                    help: String(localized: "Installs Turna \(ready.version.releaseVersionString) and relaunches"),
+                    action: { TurnaUpdates.installUpdateNow() }
+                )
+
+            case .failed(let error):
+                if case .available(let update) = checker.state {
+                    let detail = error.localizedMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+                    interactiveActionPill(
+                        title: String(localized: "Update"),
+                        help: detail.isEmpty
+                            ? String(localized: "Downloads Turna \(update.version.releaseVersionString)")
+                            : detail,
+                        action: { TurnaUpdates.prepareAvailableUpdate() }
+                    )
+                } else {
+                    checkerStatusPill
                 }
-            }
 
-            let response = await panel.begin()
-            guard !Task.isCancelled, response == .OK, let destinationURL = panel.url else {
-                return
-            }
-
-            let payload = Data(diagnosticsText.utf8)
-            do {
-                try await Task.detached(priority: .userInitiated) {
-                    try payload.write(to: destinationURL, options: [.atomic])
-                }.value
-                guard !Task.isCancelled else { return }
-                diagnosticsFeedback = (
-                    severity: .neutral,
-                    text: String(localized: "Diagnostics saved to \(destinationURL.lastPathComponent).")
-                )
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                diagnosticsFeedback = (
-                    severity: .critical,
-                    text: MainWindowViewModel.cleanUserError(error)
-                )
+            case .idle:
+                checkerStatusPill
             }
         }
     }
 
-    private func clearLogs() {
-        guard !isClearingLogs else { return }
-        isClearingLogs = true
-        diagnosticsFeedback = nil
+    @ViewBuilder
+    private var checkerStatusPill: some View {
+        switch checker.state {
+        case .available(let update):
+            interactiveActionPill(
+                title: String(localized: "Update"),
+                help: String(localized: "Downloads Turna \(update.version.releaseVersionString)"),
+                action: { TurnaUpdates.prepareAvailableUpdate() }
+            )
 
-        clearLogsTask?.cancel()
-        clearLogsTask = Task { @MainActor in
-            defer {
-                isClearingLogs = false
-                isConfirmingClearLogs = false
-                clearLogsTask = nil
-            }
+        case .checking:
+            progressStatusPill(String(localized: "Checking…"))
 
-            await viewModel.clearDiagnosticLogs()
-            guard !Task.isCancelled else { return }
+        case .upToDate:
+            passiveStatusPill(
+                symbol: "checkmark.seal.fill",
+                symbolColor: TurnaDesignPalette.semanticOK,
+                title: String(localized: "No update found"),
+                help: String(localized: "No newer version was found for Turna \(installedVersionText).")
+            )
 
-            diagnosticsFeedback = (
-                severity: .neutral,
-                text: String(localized: "Local diagnostic logs cleared.")
+        case .failed(let error):
+            let detail = error.localizedMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            passiveStatusPill(
+                symbol: "exclamationmark.triangle.fill",
+                symbolColor: TurnaDesignPalette.warningAmber,
+                title: String(localized: "Check failed"),
+                help: detail.isEmpty ? String(localized: "The last update check failed.") : detail
+            )
+
+        case .pendingDigest:
+            passiveStatusPill(
+                symbol: "exclamationmark.triangle.fill",
+                symbolColor: TurnaDesignPalette.warningAmber,
+                title: String(localized: "Check failed"),
+                help: checker.state.localizedStatusText
+            )
+
+        case .idle:
+            passiveStatusPill(
+                symbol: "clock",
+                symbolColor: TurnaDesignPalette.inkTertiary,
+                title: String(localized: "Not checked yet"),
+                help: String(localized: "No update check has completed yet.")
+            )
+
+        case .unsupported:
+            passiveStatusPill(
+                symbol: "clock",
+                symbolColor: TurnaDesignPalette.inkTertiary,
+                title: String(localized: "Not checked yet"),
+                help: checker.state.localizedStatusText
             )
         }
+    }
+
+    private func progressStatusPill(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            ProgressView()
+                .controlSize(.mini)
+                .tint(TurnaDesignPalette.primaryActionFill)
+
+            Text(verbatim: text)
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(TurnaDesignPalette.inkSecondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: TurnaDesignMetrics.standardPillHeight)
+        .background(Capsule().fill(TurnaDesignPalette.pillRailFill))
+        .overlay(
+            Capsule()
+                .strokeBorder(TurnaDesignPalette.pillRailBorder, lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    private func interactiveActionPill(
+        title: String,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(TurnaDesignPalette.primaryActionFill)
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(TurnaDesignPalette.primaryActionFill)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: TurnaDesignMetrics.standardPillHeight)
+            .background(
+                ZStack {
+                    Capsule().fill(TurnaDesignPalette.pillRailFill)
+                    Capsule().fill(TurnaDesignPalette.primaryActionFill.opacity(isActionHovered ? 0.18 : 0.12))
+                }
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        TurnaDesignPalette.primaryActionFill.opacity(isActionHovered ? 0.34 : 0.24),
+                        lineWidth: 0.5
+                    )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(help)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isActionHovered)
+        .onHover { isActionHovered = $0 }
+    }
+
+    private func passiveStatusPill(
+        symbol: String,
+        symbolColor: Color,
+        title: String,
+        help: String
+    ) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(symbolColor)
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(TurnaDesignPalette.inkPrimary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: TurnaDesignMetrics.standardPillHeight)
+        .background(Capsule().fill(TurnaDesignPalette.pillRailFill))
+        .overlay(
+            Capsule()
+                .strokeBorder(TurnaDesignPalette.pillRailBorder, lineWidth: 0.5)
+        )
+        .help(help)
+        .accessibilityElement(children: .combine)
     }
 }
 

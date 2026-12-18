@@ -620,15 +620,28 @@ struct MainWindowRootView: View {
                         .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
 
                     SettingsAndDiagnosticsView(viewModel: viewModel)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: 680, alignment: .topLeading)
+                        .padding(.leading, 32)
                         .padding(.trailing, 32)
                         .padding(.bottom, 36)
-                        .padding(.leading, 32)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
             .id(viewModel.selectedSettingsTab)
             .scrollIndicators(.never)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if viewModel.selectedSettingsTab == .about {
+                    TurnaAboutStickyPills()
+                        .padding(.top, 14)
+                        .padding(.trailing, 20)
+                        .transition(.opacity)
+                }
+            }
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: 0.16),
+                value: viewModel.selectedSettingsTab
+            )
         }
     }
 
@@ -647,7 +660,7 @@ struct MainWindowRootView: View {
                     SettingsCategoryNavButton(
                         title: item.title,
                         isSelected: viewModel.selectedSettingsTab == item.tab,
-                        showsUpdateDot: item.tab == .data && hasAvailableUpdate,
+                        showsUpdateDot: item.tab == .about && hasAvailableUpdate,
                         action: { viewModel.selectedSettingsTab = item.tab }
                     )
                 }
@@ -671,7 +684,7 @@ struct MainWindowRootView: View {
             (.general, String(localized: "General")),
             (.policy, String(localized: "Switching Policy")),
             (.providers, String(localized: "Providers & Sign-In")),
-            (.data, String(localized: "Data & About")),
+            (.about, String(localized: "About")),
         ]
     }
 }
@@ -2862,6 +2875,102 @@ private struct TurnaSegmentedPickerItem: View {
             return TurnaDesignPalette.inkPrimary
         }
         return TurnaDesignPalette.inkSecondary
+    }
+}
+
+struct TurnaMenuPicker<SelectionValue: Hashable>: View {
+    let accessibilityLabel: String
+    @Binding var selection: SelectionValue
+    let options: [TurnaSegmentOption<SelectionValue>]
+    let isDisabled: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var environmentIsEnabled
+    @State private var isHovered = false
+
+    init(
+        _ accessibilityLabel: String,
+        selection: Binding<SelectionValue>,
+        options: [TurnaSegmentOption<SelectionValue>],
+        isDisabled: Bool = false
+    ) {
+        self.accessibilityLabel = accessibilityLabel
+        self._selection = selection
+        self.options = options
+        self.isDisabled = isDisabled
+    }
+
+    init(
+        _ accessibilityLabel: String,
+        selection: Binding<SelectionValue>,
+        options: [SelectionValue],
+        isDisabled: Bool = false,
+        label: (SelectionValue) -> String
+    ) {
+        self.init(
+            accessibilityLabel,
+            selection: selection,
+            options: options.map { TurnaSegmentOption(label($0), value: $0) },
+            isDisabled: isDisabled
+        )
+    }
+
+    private var effectivelyDisabled: Bool {
+        isDisabled || !environmentIsEnabled
+    }
+
+    private var currentLabelText: String {
+        options.first(where: { $0.value == selection })?.label ?? String(describing: selection)
+    }
+
+    var body: some View {
+        Menu {
+            Picker(accessibilityLabel, selection: $selection) {
+                ForEach(options) { option in
+                    Text(option.label)
+                        .tag(option.value)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 6) {
+                Text(currentLabelText)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(TurnaDesignPalette.inkPrimary)
+                    .lineLimit(1)
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(TurnaDesignPalette.inkSecondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: TurnaDesignMetrics.standardPillHeight)
+            .background(
+                Capsule()
+                    .fill(
+                        (isHovered && !effectivelyDisabled)
+                            ? TurnaDesignPalette.subtlePillHoverFill
+                            : TurnaDesignPalette.subtlePillFill
+                    )
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(TurnaDesignPalette.subtlePillBorder, lineWidth: 0.5)
+            )
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(isDisabled)
+        .opacity(effectivelyDisabled ? 0.45 : 1.0)
+        .accessibilityLabel(accessibilityLabel)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .onHover { isHovered = $0 }
     }
 }
 

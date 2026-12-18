@@ -135,6 +135,13 @@ enum TurnaUpdates {
         logger.info(category: "App", banner)
     }
 
+    static func checkForUpdatesNow() async {
+        if case .failed = updater.phase {
+            updater.updateChannelChanged(to: selectedChannel)
+        }
+        _ = await checker.checkNow()
+    }
+
     static func prepareAvailableUpdate() {
         guard case .available(let update) = checker.state else { return }
         updater.prepare(update)

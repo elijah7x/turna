@@ -4,6 +4,24 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-18
+
+### English
+
+#### Refinements
+
+- Turna 1.0.0 debuts a peeled porcelain card app icon aligned with the Hushwood app family.
+- The About page in Settings pairs top version and update status pills with expandable What's New release summaries, a compact Update channel menu, and background auto-update details.
+- Settings stays focused on everyday preferences without developer diagnostic log tools, while Scan Local Logins & Supported Tools now lives under Providers & Sign-In.
+
+### 简体中文
+
+#### 优化改进
+
+- Turna 1.0.0 换上与 Hushwood 应用家族一致的卷角白瓷卡片新图标。
+- 「设置」中的「关于」页面采用精简布局，顶部并列展示版本与更新状态胶囊，整合可展开的「更新内容」版本摘要、紧凑的「更新通道」菜单与后台自动更新说明。
+- 「设置」聚焦日常使用偏好而不再保留开发调试向的诊断日志工具，「扫描本机登录与兼容工具」现归入「服务商与接入」。
+
 ## [0.3.1] - 2026-12-17
 
 ### English

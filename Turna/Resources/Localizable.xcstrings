@@ -81,6 +81,22 @@
         }
       }
     },
+    "%lld fixes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld fixes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 项修复"
+          }
+        }
+      }
+    },
     "%lld min": {
       "localizations": {
         "en": {
@@ -93,6 +109,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 分钟"
+          }
+        }
+      }
+    },
+    "%lld new features": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld new features"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 项新功能"
+          }
+        }
+      }
+    },
+    "%lld refinements": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld refinements"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 项优化改进"
+          }
+        }
+      }
+    },
+    "1 fix": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 fix"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 项修复"
+          }
+        }
+      }
+    },
+    "1 new feature": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 new feature"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 项新功能"
+          }
+        }
+      }
+    },
+    "1 refinement": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 refinement"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 项优化改进"
           }
         }
       }
@@ -209,18 +305,18 @@
         }
       }
     },
-    "About & Updates": {
+    "About": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "About & Updates"
+            "value": "About"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关于与更新"
+            "value": "关于"
           }
         }
       }
@@ -641,6 +737,22 @@
         }
       }
     },
+    "All release notes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All release notes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部更新日志"
+          }
+        }
+      }
+    },
     "Already in Turna": {
       "localizations": {
         "en": {
@@ -945,18 +1057,50 @@
         }
       }
     },
-    "Automatic Updates": {
+    "Automatic checks are off. Checked %@.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatic Updates"
+            "value": "Automatic checks are off. Checked %@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动更新"
+            "value": "自动检查已关闭，上次检查：%@。"
+          }
+        }
+      }
+    },
+    "Automatic checks are off. Checked just now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic checks are off. Checked just now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动检查已关闭，刚刚检查过。"
+          }
+        }
+      }
+    },
+    "Automatic checks are off. Not checked yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic checks are off. Not checked yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动检查已关闭，尚未检查。"
           }
         }
       }
@@ -977,22 +1121,6 @@
         }
       }
     },
-    "Automatically caps log size and redacts tokens, emails, and personal paths · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically caps log size and redacts tokens, emails, and personal paths · %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动限制日志体积，并脱敏令牌、邮箱与个人路径 · %@"
-          }
-        }
-      }
-    },
     "Automatically start Turna in the menu bar when you sign in to macOS.": {
       "localizations": {
         "en": {
@@ -1005,6 +1133,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "登录 macOS 时自动在菜单栏启动 Turna。"
+          }
+        }
+      }
+    },
+    "Automatically update": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically update"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新"
           }
         }
       }
@@ -1036,7 +1180,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "测试版"
+            "value": "测试版（Beta）"
           }
         }
       }
@@ -1180,39 +1324,23 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新渠道按稳定版、预览版、测试版依次递进。预览版用于提前测试即将发布的改动；测试版迭代更快但也最不稳定，其中的实验性功能可能不会进入下一个稳定版，或会先经由预览版逐步完善。无论选择哪个渠道，只要有更新的稳定版发布，都会正常更新。"
+            "value": "更新通道按稳定版、预览版、测试版依次递进。预览版用于提前测试即将发布的改动；测试版迭代更快但也最不稳定，其中的实验性功能可能不会进入下一个稳定版，或会先经由预览版逐步完善。无论选择哪个通道，只要有更新的稳定版发布，都会正常更新。"
           }
         }
       }
     },
-    "Check Again": {
+    "Check failed": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check Again"
+            "value": "Check failed"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新检查"
-          }
-        }
-      }
-    },
-    "Check for Updates": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check for Updates"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "检查更新"
+            "value": "检查失败"
           }
         }
       }
@@ -1249,6 +1377,22 @@
         }
       }
     },
+    "Check now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即检查"
+          }
+        }
+      }
+    },
     "Checking for updates…": {
       "localizations": {
         "en": {
@@ -1261,6 +1405,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在检查更新…"
+          }
+        }
+      }
+    },
+    "Checking…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查…"
+          }
+        }
+      }
+    },
+    "Checks for new versions a few times a day. Checked %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checks for new versions a few times a day. Checked %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每天自动检查几次新版本，上次检查：%@。"
+          }
+        }
+      }
+    },
+    "Checks for new versions a few times a day. Checked just now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checks for new versions a few times a day. Checked just now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每天自动检查几次新版本，刚刚检查过。"
+          }
+        }
+      }
+    },
+    "Checks for new versions a few times a day. Not checked yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checks for new versions a few times a day. Not checked yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每天自动检查几次新版本，尚未检查。"
           }
         }
       }
@@ -1293,38 +1501,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Claude Swap"
-          }
-        }
-      }
-    },
-    "Clear Logs": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear Logs"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清空日志"
-          }
-        }
-      }
-    },
-    "Clearing…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clearing…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清空中…"
           }
         }
       }
@@ -1405,6 +1581,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Codex.app 未在 8 秒内关闭，请手动重启 Codex.app。"
+          }
+        }
+      }
+    },
+    "Collapsed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已收起"
           }
         }
       }
@@ -1501,22 +1693,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "配置…"
-          }
-        }
-      }
-    },
-    "Confirm Clear": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Confirm Clear"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "确认清空"
           }
         }
       }
@@ -1825,38 +2001,6 @@
         }
       }
     },
-    "Data & About": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Data & About"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "数据与关于"
-          }
-        }
-      }
-    },
-    "Diagnostics saved to %@.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Diagnostics saved to %@."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "诊断日志已保存至 %@。"
-          }
-        }
-      }
-    },
     "Disabled": {
       "localizations": {
         "en": {
@@ -1937,22 +2081,6 @@
         }
       }
     },
-    "Download Update": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download Update"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下载更新"
-          }
-        }
-      }
-    },
     "Downloading update…": {
       "localizations": {
         "en": {
@@ -1965,6 +2093,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在下载更新…"
+          }
+        }
+      }
+    },
+    "Downloading update… %lld%%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading update… %lld%%"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载更新… %lld%%"
+          }
+        }
+      }
+    },
+    "Downloads Turna %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads Turna %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载 Turna %@"
+          }
+        }
+      }
+    },
+    "Downloads new versions in the background and installs them when you are away.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads new versions in the background and installs them when you are away."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在后台下载新版本，并在你不使用时自动安装。"
           }
         }
       }
@@ -2097,50 +2273,18 @@
         }
       }
     },
-    "Export Redacted Diagnostics": {
+    "Expanded": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export Redacted Diagnostics"
+            "value": "Expanded"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出脱敏诊断日志"
-          }
-        }
-      }
-    },
-    "Exporting…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exporting…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在导出…"
-          }
-        }
-      }
-    },
-    "Export…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导出…"
+            "value": "已展开"
           }
         }
       }
@@ -2269,22 +2413,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "通用"
-          }
-        }
-      }
-    },
-    "GitHub Releases": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub Releases"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub 发布页"
           }
         }
       }
@@ -2609,6 +2737,22 @@
         }
       }
     },
+    "Installs Turna %@ and relaunches": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installs Turna %@ and relaunches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装 Turna %@ 并重新启动"
+          }
+        }
+      }
+    },
     "Invalid Antigravity OAuth client configuration. Check the Client ID, Client Secret, or JSON file format.": {
       "localizations": {
         "en": {
@@ -2637,38 +2781,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "独立 GCP 项目 OAuth 客户端"
-          }
-        }
-      }
-    },
-    "Last checked %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last checked %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上次检查：%@"
-          }
-        }
-      }
-    },
-    "Last checked just now": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last checked just now"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "刚刚检查"
           }
         }
       }
@@ -2721,38 +2833,6 @@
         }
       }
     },
-    "Local Data & Diagnostics": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local Data & Diagnostics"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地数据与诊断"
-          }
-        }
-      }
-    },
-    "Local Diagnostic Logs": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local Diagnostic Logs"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地诊断日志"
-          }
-        }
-      }
-    },
     "Local agy CLI logins work out of the box. Configure a custom OAuth client only if you need direct in-app browser sign-in.": {
       "localizations": {
         "en": {
@@ -2765,22 +2845,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "本机 agy CLI 登录开箱即用；仅在需要应用内直接拉起浏览器登录时，才需配置自定义 OAuth 客户端。"
-          }
-        }
-      }
-    },
-    "Local diagnostic logs cleared.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local diagnostic logs cleared."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已清空本地诊断日志。"
           }
         }
       }
@@ -3169,6 +3233,54 @@
         }
       }
     },
+    "No newer version was found for Turna %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No newer version was found for Turna %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Turna %@ 未发现更新版本。"
+          }
+        }
+      }
+    },
+    "No update check has completed yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No update check has completed yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未完成更新检查。"
+          }
+        }
+      }
+    },
+    "No update found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No update found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发现更新"
+          }
+        }
+      }
+    },
     "Not added": {
       "localizations": {
         "en": {
@@ -3181,6 +3293,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "未添加"
+          }
+        }
+      }
+    },
+    "Not checked yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not checked yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未检查"
           }
         }
       }
@@ -3245,22 +3373,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "仅提示"
-          }
-        }
-      }
-    },
-    "OAuth Access": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OAuth Access"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OAuth 接入"
           }
         }
       }
@@ -3841,6 +3953,22 @@
         }
       }
     },
+    "Release notes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release notes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新日志"
+          }
+        }
+      }
+    },
     "Remove": {
       "localizations": {
         "en": {
@@ -4161,6 +4289,22 @@
         }
       }
     },
+    "Restart now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即重启"
+          }
+        }
+      }
+    },
     "Restart to Update": {
       "localizations": {
         "en": {
@@ -4189,22 +4333,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "重试"
-          }
-        }
-      }
-    },
-    "Retry Download": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry Download"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重试下载"
           }
         }
       }
@@ -4301,22 +4429,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已保存 %@ 的 OAuth 客户端配置。"
-          }
-        }
-      }
-    },
-    "Saves bounded local logs with tokens, secrets, email addresses, and personal paths removed.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saves bounded local logs with tokens, secrets, email addresses, and personal paths removed."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存定额本地日志，并自动剔除令牌、密钥、邮箱与个人路径。"
           }
         }
       }
@@ -4593,22 +4705,6 @@
         }
       }
     },
-    "Show in Finder": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show in Finder"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Finder 中显示"
-          }
-        }
-      }
-    },
     "Shows a reminder banner so you can restart Codex.app when convenient.": {
       "localizations": {
         "en": {
@@ -4653,6 +4749,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "在终端中使用 agy 完成登录后，点击“同步当前 CLI 登录态”即可，无需配置 OAuth 客户端。"
+          }
+        }
+      }
+    },
+    "Sign-In & Discovery": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-In & Discovery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接入与发现"
           }
         }
       }
@@ -4749,6 +4861,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已跳过"
+          }
+        }
+      }
+    },
+    "Software update": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Software update"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "软件更新"
           }
         }
       }
@@ -5217,6 +5345,22 @@
         }
       }
     },
+    "The last update check failed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last update check failed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次检查更新失败。"
+          }
+        }
+      }
+    },
     "The operation could not be completed. Please try again.": {
       "localizations": {
         "en": {
@@ -5585,6 +5729,22 @@
         }
       }
     },
+    "Update": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新"
+          }
+        }
+      }
+    },
     "Update Available…": {
       "localizations": {
         "en": {
@@ -5601,22 +5761,6 @@
         }
       }
     },
-    "Update Channel": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update Channel"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新渠道"
-          }
-        }
-      }
-    },
     "Update cancelled.": {
       "localizations": {
         "en": {
@@ -5629,6 +5773,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新已取消。"
+          }
+        }
+      }
+    },
+    "Update channel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update channel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新通道"
           }
         }
       }
@@ -5777,18 +5937,18 @@
         }
       }
     },
-    "Updated to v%@": {
+    "Updated to %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updated to v%@"
+            "value": "Updated to %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已更新至 v%@"
+            "value": "已更新至 %@"
           }
         }
       }
@@ -5857,6 +6017,22 @@
         }
       }
     },
+    "Version %@ (%@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %1$@ (%2$@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本 %1$@（%2$@）"
+          }
+        }
+      }
+    },
     "Version %@ is available": {
       "localizations": {
         "en": {
@@ -5885,6 +6061,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "版本 %@ 已准备好安装"
+          }
+        }
+      }
+    },
+    "Version information": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version information"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本信息"
           }
         }
       }
@@ -5954,18 +6146,18 @@
         }
       }
     },
-    "What's New": {
+    "What's New in %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What's New"
+            "value": "What's New in %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新内容"
+            "value": "%@ 更新内容"
           }
         }
       }
@@ -6031,6 +6223,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "缩放"
+          }
+        }
+      }
+    },
+    "about.whatsNew.view": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看"
           }
         }
       }

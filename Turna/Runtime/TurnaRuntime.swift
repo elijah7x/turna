@@ -1,5 +1,4 @@
 import AppKit
-import AppUpdateKit
 import CoreGraphics
 import Foundation
 import ServiceManagement
@@ -20,7 +19,7 @@ public enum SettingsTab: String, CaseIterable, Equatable, Hashable, Sendable {
     case general
     case policy
     case providers
-    case data
+    case about
 }
 
 public enum MainWindowPendingAction: Equatable, Hashable, Sendable {
@@ -513,7 +512,6 @@ public final class TurnaRuntime {
     public var onRequestOpenSettings: (@MainActor (SettingsTab) -> Void)?
 
     public var diagnosticLogger: TurnaLogger { logger }
-    public var logsDirectoryURL: URL { paths.logsDirURL }
 
     private let paths: TurnaPaths
     private let homeDirectory: URL
@@ -897,15 +895,6 @@ public final class TurnaRuntime {
         spawnBackgroundTask {
             await scheduler.triggerManualRefresh(providers: targets)
         }
-    }
-
-    public func clearDiagnosticLogs() async {
-        await logger.clearLogs()
-        logger.info(category: Self.logCategory, "Diagnostic logs cleared by user.")
-    }
-
-    public func diagnosticLogDiskBytes() async -> Int {
-        await logger.currentDiskBytes()
     }
 
     // MARK: - Switching & Desktop Advisories
@@ -2348,92 +2337,6 @@ public final class TurnaRuntime {
         }
 
         return merged.summary
-    }
-
-    public func exportRedactedDiagnostics() async -> String {
-        let currentSnapshot = snapshot
-        let auditEvents = await autoSwitchEngine.recentSplitBrainEvents()
-        let rawLog = await logger.exportDiagnosticLog()
-
-        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
-        let releaseVersion = TurnaUpdates.bundleReleaseVersionString()
-        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        let updateChannel = TurnaUpdates.selectedChannel.rawValue
-        let autoUpdateEnabled = TurnaUpdates.isAutoUpdateEnabled
-        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
-        let timestamp = Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-
-        var lines: [String] = []
-        lines.append("=== Turna Redacted Diagnostics ===")
-        lines.append("GeneratedAt: \(timestamp)")
-        lines.append("AppVersion: \(appVersion) (\(buildNumber))")
-        lines.append("ReleaseVersion: \(releaseVersion)")
-        lines.append("UpdateChannel: \(updateChannel)")
-        lines.append("AutoUpdateEnabled: \(autoUpdateEnabled)")
-        lines.append("OS: \(osVersion)")
-        lines.append("NetworkOnline: \(currentSnapshot.isNetworkOnline)")
-        let autoSwitchSummary = ProviderID.allCases
-            .map { "\($0.rawValue)=\(currentSnapshot.policy(for: $0).isEnabled)" }
-            .joined(separator: ", ")
-        lines.append("AutoSwitchEnabled: \(autoSwitchSummary)")
-        lines.append("ShowMenuBarPercentage: \(currentSnapshot.showMenuBarPercentage)")
-        lines.append("MenuBarWindowMode: \(currentSnapshot.menuBarWindowMode.rawValue)")
-        lines.append("MenuBarProvider: \(currentSnapshot.menuBarProvider.rawValue)")
-        lines.append("CodexRestartStrategy: \(currentSnapshot.codexAppRestartStrategy.rawValue)")
-        lines.append("EnableClaudeHaikuProbe: \(currentSnapshot.enableClaudeHaikuProbe)")
-        lines.append("AutoConsumeCodexResetCredits: \(currentSnapshot.autoConsumeCodexResetCredits)")
-        lines.append("EnableSwitchNotifications: \(currentSnapshot.enableSwitchNotifications)")
-        lines.append("LaunchAtLoginEnabled: \(currentSnapshot.launchAtLoginEnabled)")
-        lines.append("")
-        lines.append("--- Providers Summary ---")
-
-        for provider in ProviderID.allCases {
-            let providerAccounts = currentSnapshot.accounts(for: provider)
-            let activeID = currentSnapshot.activeAccountIDs[provider]?.rawValue ?? "none"
-            let committedID = currentSnapshot.committedActiveAccountIDs[provider]?.rawValue ?? "none"
-            let policy = currentSnapshot.policy(for: provider)
-            let triggerPct = Int((policy.triggerRemainingFraction * 100.0).rounded())
-            let hysteresisPct = Int((policy.hysteresisFraction * 100.0).rounded())
-            lines.append(
-                "[\(provider.rawValue)] accounts=\(providerAccounts.count) active=\(activeID) committed=\(committedID) " +
-                "autoSwitch=\(policy.isEnabled) triggerRemaining<=\(triggerPct)% hysteresis>=\(hysteresisPct)% cooldown=\(Int(policy.cooldownSeconds))s"
-            )
-            if let err = currentSnapshot.providerErrors[provider] {
-                lines.append("  lastError: \(err)")
-            }
-            if let warn = currentSnapshot.splitBrainWarnings[provider] {
-                lines.append("  splitBrainWarning: \(warn)")
-            }
-            for account in providerAccounts {
-                let quotaDesc: String
-                if let q = currentSnapshot.snapshots[account.id] {
-                    let remPct = Int((q.effectiveRemainingFraction * 100.0).rounded())
-                    quotaDesc = "remaining=\(remPct)% source=\(q.source.rawValue)"
-                } else {
-                    quotaDesc = "remaining=unknown"
-                }
-                let quarantineDesc = account.quarantine.map { " quarantine=\($0.reasonCode.rawValue)" } ?? ""
-                lines.append(
-                    "  - id=\(account.id.rawValue) priority=\(account.priority) enabled=\(account.isEnabled) " +
-                    "health=\(account.health.rawValue) tier=\(account.subscriptionTier.rawValue) \(quotaDesc)\(quarantineDesc)"
-                )
-            }
-        }
-
-        if !auditEvents.isEmpty {
-            lines.append("")
-            lines.append("--- Recent Split-Brain Audit Events ---")
-            for event in auditEvents {
-                let ts = event.detectedAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-                lines.append("[\(ts)] [\(event.provider.rawValue)] \(event.message)")
-            }
-        }
-
-        lines.append("")
-        lines.append("--- Diagnostic Log ---")
-        lines.append(rawLog.isEmpty ? "(no log entries)" : rawLog)
-
-        return LogRedactor.redact(lines.joined(separator: "\n"))
     }
 
     // MARK: - Startup Hydration & Power/Network Observers

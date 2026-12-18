@@ -29,7 +29,7 @@ enum MainMenu {
         }
 
         @objc func openAbout(_ sender: Any?) {
-            onOpenSettings(.data)
+            onOpenSettings(.about)
         }
 
         @objc func checkForUpdates(_ sender: Any?) {

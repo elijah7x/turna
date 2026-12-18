@@ -57,9 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 mainWindowCoordinator?.toggleSettings(defaultTab: .general)
             },
             onCheckForUpdates: { [weak runtime] in
-                runtime?.requestOpenSettings(.data)
+                runtime?.requestOpenSettings(.about)
                 Task {
-                    await TurnaUpdates.checker.checkNow()
+                    await TurnaUpdates.checkForUpdatesNow()
                 }
             },
             onNewAccount: { [weak mainWindowCoordinator] in

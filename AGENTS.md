@@ -18,7 +18,7 @@ Turna 源码仓库判决层入口（每次新会话必读）。可复用协议�
   - 菜单栏严格使用纯 AppKit：`NSStatusItem` + 预热 `NSPanel` + `NSVisualEffectView` 毛玻璃，零常驻 SwiftUI 渲染树。
   - 主窗口（账号管理、导入、偏好设置）按需加载 SwiftUI，窗口关闭时必须销毁 `NSWindow` / `NSHostingController` 彻底释放内存。
 - **本地化与发版日志**：`Turna/Resources/Localizable.xcstrings` 维护英文与简体中文（`zh-Hans`）；根目录 `CHANGELOG.md` 为中英双语发版日志单一事实源并打入 App 资源包，配置见 `update-kit.json`。
-- **版本递增策略（SemVer）**：正式版本号遵循严格三段式 `X.Y.Z`——小规模 Bug 修复递增末位 `patch`（`Z`）、常规功能/平台升级递增中位 `minor`（`Y`）、大版本迭代递增首位 `major`（`X`）；升版通常由用户明确指令触发，同时 `CURRENT_PROJECT_VERSION`（Build 号）保持严格单调递增（详规见 [docs/packaging.md](docs/packaging.md)）。
+- **版本递增策略（SemVer）**：正式版本号遵循 Hushwood 家族 `1.0.0` 后统一三段式 `X.Y.Z` 规则——`1.0.0` 稳态里程碑起，`major`（`X.0.0`）仅用于跨代架构/界面重构或破坏性本地存储/配置迁移，`minor`（`+0.1.0`）用于用户可见新能力、重大交互重构或移除/替换可见功能，`patch`（`+0.0.1`）用于缺陷修复、性能/内存优化与文案/视觉精修；预发布后缀（`-preview.N` / `-beta.N`）仅在发布构建期经 `--release-version` 注入（严禁硬编码于 `project.yml`），升版通常由用户明确指令触发，`CURRENT_PROJECT_VERSION`（Build 号）跨全渠道与历史 `v*` Tag 严格单调递增（详规见 [docs/packaging.md](docs/packaging.md)）。
 
 ## 常用命令
 

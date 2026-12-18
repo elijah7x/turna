@@ -1268,14 +1268,14 @@ public final class MenuBarController: NSObject {
 
     @objc private func handleContextUpdateAvailable(_ sender: AnyObject?) {
         panel?.dismissPanel()
-        runtime.requestOpenSettings(.data)
+        runtime.requestOpenSettings(.about)
     }
 
     @objc private func handleContextCheckForUpdates(_ sender: AnyObject?) {
         panel?.dismissPanel()
-        runtime.requestOpenSettings(.data)
+        runtime.requestOpenSettings(.about)
         Task {
-            await TurnaUpdates.checker.checkNow()
+            await TurnaUpdates.checkForUpdatesNow()
         }
     }
 

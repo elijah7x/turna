@@ -463,7 +463,6 @@ final class MainWindowViewModel {
     var lastPrimarySection: MainWindowSection
     var selectedSettingsTab: SettingsTab
     var policySettingsProvider: ProviderID
-    var diagnosticLogDiskBytes: Int = 0
     var pendingActionTicket: PendingActionTicket?
     private(set) var isAntigravityCLILoginAvailable: Bool = false
 
@@ -1215,38 +1214,6 @@ final class MainWindowViewModel {
 
     func setLaunchAtLoginEnabled(_ enabled: Bool) {
         runtime.setLaunchAtLoginEnabled(enabled)
-    }
-
-    func exportRedactedDiagnostics() async -> String {
-        await runtime.exportRedactedDiagnostics()
-    }
-
-    func revealLogsInFinder() {
-        let logsURL = runtime.logsDirectoryURL
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: logsURL.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([logsURL])
-            return
-        }
-        let parentURL = logsURL.deletingLastPathComponent()
-        if fileManager.fileExists(atPath: parentURL.path) {
-            NSWorkspace.shared.open(parentURL)
-            return
-        }
-        let fallbackLogsURL = fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs", isDirectory: true)
-        NSWorkspace.shared.open(fallbackLogsURL)
-    }
-
-    func clearDiagnosticLogs() async {
-        await runtime.clearDiagnosticLogs()
-        await refreshLogDiskSize()
-    }
-
-    func refreshLogDiskSize() async {
-        let bytes = await runtime.diagnosticLogDiskBytes()
-        guard !isTornDown else { return }
-        diagnosticLogDiskBytes = bytes
     }
 
     // MARK: - Calm Error Sanitization
