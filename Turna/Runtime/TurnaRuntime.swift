@@ -187,6 +187,10 @@ public struct TurnaUISnapshot: Equatable, Sendable {
         policies[provider] ?? .default
     }
 
+    public var hasExplicitMenuBarProviders: Bool {
+        !menuBarProviders.isEmpty
+    }
+
     public var isMultiProviderMenuBar: Bool {
         menuBarProviders.count >= 2
     }
@@ -1148,25 +1152,7 @@ public final class TurnaRuntime {
     }
 
     public func setMenuBarProviders(_ providers: [ProviderID]) {
-        let selected = Set(providers)
-        let ordered = ProviderID.allCases.filter { selected.contains($0) }
-        guard !ordered.isEmpty else { return }
-
-        if ordered.count == 1 {
-            let sole = ordered[0]
-            if snapshot.menuBarProviders.isEmpty && snapshot.menuBarProvider == sole {
-                return
-            }
-            updateSnapshot { next in
-                next.menuBarProviders = []
-                next.menuBarProvider = sole
-            }
-            persistStateMutation { doc in
-                doc.menuBarProviders = nil
-                doc.menuBarProvider = sole
-            }
-            return
-        }
+        guard let ordered = StateDocument.normalizedMenuBarProviders(providers) else { return }
 
         let updatedFocusProvider: ProviderID? = ordered.contains(snapshot.menuBarProvider) ? nil : ordered[0]
         if snapshot.menuBarProviders == ordered && updatedFocusProvider == nil {

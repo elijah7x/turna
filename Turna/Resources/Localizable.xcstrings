@@ -4737,6 +4737,22 @@
         }
       }
     },
+    "Showing %@ in the menu bar. Select more to display multiple providers side by side.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing %@ in the menu bar. Select more to display multiple providers side by side."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前仅在菜单栏显示 %@；多选可在菜单栏并排展示多家。"
+          }
+        }
+      }
+    },
     "Showing %lld providers side by side in the menu bar. Click any icon to jump directly to it.": {
       "localizations": {
         "en": {

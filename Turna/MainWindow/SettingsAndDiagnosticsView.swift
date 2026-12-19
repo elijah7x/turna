@@ -51,14 +51,22 @@ struct SettingsAndDiagnosticsView: View {
         let selectedMenuBarProviders = viewModel.snapshot.resolvedMenuBarProviders()
         let selectedProviderSet = Set(selectedMenuBarProviders)
         let isMultiProviderMenuBar = viewModel.snapshot.isMultiProviderMenuBar
-        let menuBarProvidersSubtitle = isMultiProviderMenuBar
-            ? String(
+        let hasExplicitMenuBarProviders = viewModel.snapshot.hasExplicitMenuBarProviders
+        let menuBarProvidersSubtitle: String
+        if isMultiProviderMenuBar {
+            menuBarProvidersSubtitle = String(
                 localized: "Showing \(selectedMenuBarProviders.count) providers side by side in the menu bar. Click any icon to jump directly to it."
             )
-            : String(
+        } else if let pinnedProvider = viewModel.snapshot.menuBarProviders.first {
+            menuBarProvidersSubtitle = String(
+                localized: "Showing \(pinnedProvider.displayName) in the menu bar. Select more to display multiple providers side by side."
+            )
+        } else {
+            menuBarProvidersSubtitle = String(
                 localized: "Shows the focused provider by default. Select multiple to display them side by side."
             )
-        let menuBarUsageDisplaySubtitle = isMultiProviderMenuBar
+        }
+        let menuBarUsageDisplaySubtitle = hasExplicitMenuBarProviders
             ? String(localized: "Applies to every provider selected for the menu bar.")
             : String(localized: "Follows the provider currently focused in the menu bar.")
 

@@ -913,7 +913,7 @@ struct StateDocumentMenuBarProvidersTests {
         #expect(redecoded.menuBarProviders == [.claude, .antigravity])
     }
 
-    @Test("Empty and single-provider arrays collapse to nil and fall back menuBarProvider")
+    @Test("Empty arrays normalize to nil while explicit single-provider selections are preserved")
     func emptyAndSingleProviderNormalization() throws {
         let decoder = JSONDecoder()
 
@@ -932,18 +932,24 @@ struct StateDocumentMenuBarProvidersTests {
             StateDocument.self,
             from: Data(#"{"menuBarProviders":["codex"]}"#.utf8)
         )
-        #expect(singleDecoded.menuBarProviders == nil)
-        #expect(singleDecoded.menuBarProvider == .codex)
+        #expect(singleDecoded.menuBarProviders == [.codex])
+        #expect(singleDecoded.menuBarProvider == nil)
 
         let singleInitialized = StateDocument(menuBarProviders: [.codex])
-        #expect(singleInitialized.menuBarProviders == nil)
-        #expect(singleInitialized.menuBarProvider == .codex)
+        #expect(singleInitialized.menuBarProviders == [.codex])
+        #expect(singleInitialized.menuBarProvider == nil)
+
+        let duplicateSingleDecoded = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"menuBarProviders":["codex","codex"]}"#.utf8)
+        )
+        #expect(duplicateSingleDecoded.menuBarProviders == [.codex])
 
         let explicitDecoded = try decoder.decode(
             StateDocument.self,
             from: Data(#"{"menuBarProvider":"claude","menuBarProviders":["codex"]}"#.utf8)
         )
-        #expect(explicitDecoded.menuBarProviders == nil)
+        #expect(explicitDecoded.menuBarProviders == [.codex])
         #expect(explicitDecoded.menuBarProvider == .claude)
 
         let explicitMultiDecoded = try decoder.decode(
@@ -958,9 +964,10 @@ struct StateDocumentMenuBarProvidersTests {
     func normalizedMenuBarProvidersDirectChecks() {
         #expect(StateDocument.normalizedMenuBarProviders(nil) == nil)
         #expect(StateDocument.normalizedMenuBarProviders([]) == nil)
-        #expect(StateDocument.normalizedMenuBarProviders([.claude]) == nil)
-        #expect(StateDocument.normalizedMenuBarProviders([.codex]) == nil)
-        #expect(StateDocument.normalizedMenuBarProviders([.antigravity]) == nil)
+        #expect(StateDocument.normalizedMenuBarProviders([.claude]) == [.claude])
+        #expect(StateDocument.normalizedMenuBarProviders([.codex]) == [.codex])
+        #expect(StateDocument.normalizedMenuBarProviders([.antigravity]) == [.antigravity])
+        #expect(StateDocument.normalizedMenuBarProviders([.codex, .codex]) == [.codex])
 
         #expect(
             StateDocument.normalizedMenuBarProviders([.antigravity, .claude, .claude])
@@ -992,7 +999,7 @@ struct StateDocumentMenuBarProvidersTests {
         )
     }
 
-    @Test("TurnaStateStore persists multi-provider menu bar selection")
+    @Test("TurnaStateStore persists explicit single-provider and multi-provider menu bar selections")
     func stateStorePersistsMultiProviderSelection() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("turna-menubar-providers-tests-\(UUID().uuidString.lowercased())", isDirectory: true)
@@ -1000,10 +1007,14 @@ struct StateDocumentMenuBarProvidersTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let store = TurnaStateStore(paths: TurnaPaths.sandbox(rootDirectory: root))
-        let document = StateDocument(menuBarProviders: [.claude, .codex, .antigravity])
-        try await store.saveState(document)
+        let multiDoc = StateDocument(menuBarProviders: [.claude, .codex, .antigravity])
+        try await store.saveState(multiDoc)
+        let reloadedMulti = try await store.loadState()
+        #expect(reloadedMulti.menuBarProviders == [.claude, .codex, .antigravity])
 
-        let reloaded = try await store.loadState()
-        #expect(reloaded.menuBarProviders == [.claude, .codex, .antigravity])
+        let singleDoc = StateDocument(menuBarProviders: [.codex])
+        try await store.saveState(singleDoc)
+        let reloadedSingle = try await store.loadState()
+        #expect(reloadedSingle.menuBarProviders == [.codex])
     }
 }

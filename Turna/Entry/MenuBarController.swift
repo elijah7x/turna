@@ -340,9 +340,14 @@ public final class MenuBarController: NSObject {
             return
         }
 
-        let resolvedProvider: ProviderID? = snapshot.accounts.isEmpty
-            ? nil
-            : snapshot.resolvedMenuBarProvider()
+        let resolvedProvider: ProviderID?
+        if let explicitSingle = snapshot.menuBarProviders.first {
+            resolvedProvider = explicitSingle
+        } else {
+            resolvedProvider = snapshot.accounts.isEmpty
+                ? nil
+                : snapshot.resolvedMenuBarProvider()
+        }
         let segmentKey = Self.buildSegmentAppearanceKey(
             for: resolvedProvider,
             in: snapshot,
@@ -1224,6 +1229,13 @@ public final class MenuBarController: NSObject {
     }
 
     private func resolveSelectedProviderIfEmpty(in snapshot: TurnaUISnapshot) {
+        if snapshot.menuBarProviders.count == 1,
+           let explicitSingle = snapshot.menuBarProviders.first
+        {
+            if selectedProvider == explicitSingle {
+                return
+            }
+        }
         if snapshot.accounts(for: selectedProvider).isEmpty,
            !snapshot.accounts.isEmpty
         {
@@ -1238,8 +1250,15 @@ public final class MenuBarController: NSObject {
         lastObservedMenuBarProvider = snapshot.menuBarProvider
 
         if menuBarProviderChanged {
-            selectedProvider = snapshot.resolvedMenuBarProvider()
+            if snapshot.menuBarProviders.count == 1,
+               let explicitSingle = snapshot.menuBarProviders.first
+            {
+                selectedProvider = explicitSingle
+            } else {
+                selectedProvider = snapshot.resolvedMenuBarProvider()
+            }
         } else if !(panel?.isVisible ?? false),
+                  !(snapshot.menuBarProviders.count == 1 && snapshot.menuBarProviders.first == selectedProvider),
                   snapshot.accounts(for: selectedProvider).isEmpty,
                   !snapshot.accounts.isEmpty
         {
