@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "version": "1.0.0",
-  "build": "10",
+  "version": "1.1.0",
+  "build": "11",
   "minimum_system_version": "15.0",
-  "download_url": "https://github.com/elijah7x/turna/releases/download/v1.0.0/Turna-1.0.0-10.dmg",
-  "sha256": "835d91b703b1b02ec148fc89ca50f42c17aa14970e0748f41c1e005cb4e10f1c",
-  "size": 2458561,
-  "notes": "## English\n\n### Refinements\n\n- Turna 1.0.0 debuts a peeled porcelain card app icon aligned with the Hushwood app family.\n- The About page in Settings pairs top version and update status pills with expandable What's New release summaries, a compact Update channel menu, and background auto-update details.\n- Settings stays focused on everyday preferences without developer diagnostic log tools, while Scan Local Logins & Supported Tools now lives under Providers & Sign-In.\n\n## 简体中文\n\n### 优化改进\n\n- Turna 1.0.0 换上与 Hushwood 应用家族一致的卷角白瓷卡片新图标。\n- 「设置」中的「关于」页面采用精简布局，顶部并列展示版本与更新状态胶囊，整合可展开的「更新内容」版本摘要、紧凑的「更新通道」菜单与后台自动更新说明。\n- 「设置」聚焦日常使用偏好而不再保留开发调试向的诊断日志工具，「扫描本机登录与兼容工具」现归入「服务商与接入」。\n",
-  "published_at": "2026-12-18T11:03:34Z"
+  "download_url": "https://github.com/elijah7x/turna/releases/download/v1.1.0/Turna-1.1.0-11.dmg",
+  "sha256": "afac5363e478b23bf87c710b6d3535fc413c9dd485e82112302e21e534caf67d",
+  "size": 2486113,
+  "notes": "## English\n\n### New features\n\n- Menu Bar Providers in Settings › General and the menu bar right-click menu lets you check multiple providers to show their icons and quota readouts side by side in the menu bar while keeping a single focused provider by default. Clicking any displayed provider icon opens the menu bar panel directly to that provider.\n\n## 简体中文\n\n### 新功能\n\n- 「设置 › 通用」与菜单栏右键菜单支持勾选多家「菜单栏显示服务商」，默认仍仅显示当前聚焦的一家；多选后可在菜单栏并排呈现各自图标与额度读数，点击对应图标即可直达该服务商。\n",
+  "published_at": "2026-12-19T08:05:32Z"
 }
