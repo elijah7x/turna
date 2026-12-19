@@ -4,6 +4,20 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-19
+
+### English
+
+#### New features
+
+- Menu Bar Providers in Settings › General and the menu bar right-click menu lets you check multiple providers to show their icons and quota readouts side by side in the menu bar while keeping a single focused provider by default. Clicking any displayed provider icon opens the menu bar panel directly to that provider.
+
+### 简体中文
+
+#### 新功能
+
+- 「设置 › 通用」与菜单栏右键菜单支持勾选多家「菜单栏显示服务商」，默认仍仅显示当前聚焦的一家；多选后可在菜单栏并排呈现各自图标与额度读数，点击对应图标即可直达该服务商。
+
 ## [1.0.0] - 2026-12-18
 
 ### English

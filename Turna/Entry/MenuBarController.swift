@@ -32,8 +32,7 @@ public final class MenuBarController: NSObject {
         case critical
     }
 
-    private struct StatusItemAppearanceKey: Equatable {
-        let mode: MenuBarWindowMode
+    private struct StatusSegmentAppearanceKey: Equatable {
         let iconKey: String
         let primaryLabel: String
         let primaryText: String
@@ -41,6 +40,56 @@ public final class MenuBarController: NSObject {
         let secondaryText: String
         let primarySeverity: StatusSeverityBucket
         let secondarySeverity: StatusSeverityBucket
+    }
+
+    private struct StatusItemAppearanceKey: Equatable {
+        let mode: MenuBarWindowMode
+        let isMultiProvider: Bool
+        let segments: [StatusSegmentAppearanceKey]
+    }
+
+    private struct ProviderHitSegment: Equatable {
+        let provider: ProviderID
+        let minX: CGFloat
+        let maxX: CGFloat
+    }
+
+    private enum MultiProviderSegmentLayout {
+        case iconOnly
+        case singlePercent(text: String, severity: StatusSeverityBucket)
+        case singleDisambiguated(
+            label: String,
+            text: String,
+            severity: StatusSeverityBucket,
+            valueStartOffset: CGFloat
+        )
+        case dual(
+            topLabel: String,
+            bottomLabel: String,
+            topText: String,
+            bottomText: String,
+            topSeverity: StatusSeverityBucket,
+            bottomSeverity: StatusSeverityBucket,
+            valueColRightOffset: CGFloat
+        )
+
+        var isAllNormalSeverity: Bool {
+            switch self {
+            case .iconOnly:
+                return true
+            case let .singlePercent(_, severity),
+                 let .singleDisambiguated(_, _, severity, _):
+                return severity == .normal
+            case let .dual(_, _, _, _, topSeverity, bottomSeverity, _):
+                return topSeverity == .normal && bottomSeverity == .normal
+            }
+        }
+    }
+
+    private struct LaidOutMultiProviderSegment {
+        let originX: CGFloat
+        let iconImage: NSImage
+        let layout: MultiProviderSegmentLayout
     }
 
     public private(set) var lastOpenLatencyMilliseconds: Double = 0
@@ -59,6 +108,7 @@ public final class MenuBarController: NSObject {
     private var lastObservedMenuBarProvider: ProviderID?
     private var latestSnapshot: TurnaUISnapshot?
     private var lastAppliedStatusAppearance: StatusItemAppearanceKey?
+    private var renderedProviderHitSegments: [ProviderHitSegment] = []
     private var lastRenderedMinuteBucket: Int = -1
     private var needsPanelSync = true
 
@@ -134,6 +184,7 @@ public final class MenuBarController: NSObject {
         latestSnapshot = nil
         lastObservedMenuBarProvider = nil
         lastAppliedStatusAppearance = nil
+        renderedProviderHitSegments.removeAll()
         lastRenderedMinuteBucket = -1
         needsPanelSync = true
     }
@@ -155,23 +206,14 @@ public final class MenuBarController: NSObject {
         updateStatusItemAppearance(using: snapshot)
     }
 
-    private func updateStatusItemAppearance(using snapshot: TurnaUISnapshot, now: Date = Date()) {
-        guard let button = statusItem?.button else { return }
-
-        let mode = snapshot.menuBarWindowMode
-        let iconKey: String
-        let resolvedProvider: ProviderID?
-
-        if snapshot.accounts.isEmpty {
-            iconKey = "glyph"
-            resolvedProvider = nil
-        } else {
-            let provider = snapshot.resolvedMenuBarProvider()
-            iconKey = provider.rawValue
-            resolvedProvider = provider
-        }
-
-        let urgent = resolvedProvider.map {
+    private static func buildSegmentAppearanceKey(
+        for provider: ProviderID?,
+        in snapshot: TurnaUISnapshot,
+        mode: MenuBarWindowMode,
+        now: Date
+    ) -> StatusSegmentAppearanceKey {
+        let iconKey = provider?.rawValue ?? "glyph"
+        let urgent = provider.map {
             Self.resolvedUrgentActiveWindows(for: $0, in: snapshot, now: now)
         }
         let usableUrgent: ActiveUrgentWindows?
@@ -250,8 +292,7 @@ public final class MenuBarController: NSObject {
             secondarySeverity = .normal
         }
 
-        let appearanceKey = StatusItemAppearanceKey(
-            mode: mode,
+        return StatusSegmentAppearanceKey(
             iconKey: iconKey,
             primaryLabel: primaryLabel,
             primaryText: primaryText,
@@ -260,9 +301,73 @@ public final class MenuBarController: NSObject {
             primarySeverity: primarySeverity,
             secondarySeverity: secondarySeverity
         )
+    }
+
+    private func updateStatusItemAppearance(using snapshot: TurnaUISnapshot, now: Date = Date()) {
+        guard let button = statusItem?.button else { return }
+
+        let mode = snapshot.menuBarWindowMode
+        if snapshot.isMultiProviderMenuBar {
+            let providers = snapshot.resolvedMenuBarProviders()
+            let segmentEntries: [(provider: ProviderID, key: StatusSegmentAppearanceKey)] = providers.map { provider in
+                (
+                    provider: provider,
+                    key: Self.buildSegmentAppearanceKey(
+                        for: provider,
+                        in: snapshot,
+                        mode: mode,
+                        now: now
+                    )
+                )
+            }
+            let appearanceKey = StatusItemAppearanceKey(
+                mode: mode,
+                isMultiProvider: true,
+                segments: segmentEntries.map(\.key)
+            )
+            guard appearanceKey != lastAppliedStatusAppearance else { return }
+            lastAppliedStatusAppearance = appearanceKey
+
+            let rendered = Self.renderMultiProviderStatusImage(
+                segments: segmentEntries,
+                mode: mode
+            )
+            renderedProviderHitSegments = rendered.hitSegments
+            button.image = rendered.image
+            button.title = ""
+            button.attributedTitle = NSAttributedString(string: "")
+            button.imagePosition = .imageOnly
+            return
+        }
+
+        let resolvedProvider: ProviderID? = snapshot.accounts.isEmpty
+            ? nil
+            : snapshot.resolvedMenuBarProvider()
+        let segmentKey = Self.buildSegmentAppearanceKey(
+            for: resolvedProvider,
+            in: snapshot,
+            mode: mode,
+            now: now
+        )
+
+        let appearanceKey = StatusItemAppearanceKey(
+            mode: mode,
+            isMultiProvider: false,
+            segments: [segmentKey]
+        )
         let previousAppearance = lastAppliedStatusAppearance
         guard appearanceKey != previousAppearance else { return }
         lastAppliedStatusAppearance = appearanceKey
+        if !renderedProviderHitSegments.isEmpty {
+            renderedProviderHitSegments.removeAll()
+        }
+
+        let primaryLabel = segmentKey.primaryLabel
+        let primaryText = segmentKey.primaryText
+        let secondaryLabel = segmentKey.secondaryLabel
+        let secondaryText = segmentKey.secondaryText
+        let primarySeverity = segmentKey.primarySeverity
+        let secondarySeverity = segmentKey.secondarySeverity
 
         if mode == .both {
             let fallbackPrimaryLabel = String(localized: "WindowShort")
@@ -323,7 +428,8 @@ public final class MenuBarController: NSObject {
         }
 
         let needsStandaloneImage = previousAppearance == nil
-            || previousAppearance?.iconKey != iconKey
+            || previousAppearance?.isMultiProvider == true
+            || previousAppearance?.segments.first?.iconKey != segmentKey.iconKey
             || previousAppearance?.mode == .both
         if needsStandaloneImage {
             if let resolvedProvider {
@@ -658,6 +764,275 @@ public final class MenuBarController: NSObject {
         }
         compositeImage.isTemplate = useTemplate
         return compositeImage
+    }
+
+    private nonisolated static func resolvedValueColor(
+        for severity: StatusSeverityBucket,
+        useTemplate: Bool,
+        warnColor: NSColor,
+        dangerColor: NSColor
+    ) -> NSColor {
+        if useTemplate {
+            return NSColor.black
+        }
+        switch severity {
+        case .normal:
+            return NSColor.labelColor
+        case .warning:
+            return warnColor
+        case .critical:
+            return dangerColor
+        }
+    }
+
+    private static func renderMultiProviderStatusImage(
+        segments: [(provider: ProviderID, key: StatusSegmentAppearanceKey)],
+        mode: MenuBarWindowMode
+    ) -> (image: NSImage, hitSegments: [ProviderHitSegment]) {
+        let height: CGFloat = 22.0
+        let iconSize: CGFloat = 16.0
+        let iconY: CGFloat = 3.0
+        let singlePercentGap: CGFloat = 4.0
+        let dualTextOffset: CGFloat = iconSize + 4.5
+        let dualColGap: CGFloat = 2.5
+        let dualRowGap: CGFloat = 2.5
+        let disambiguatedPrefixGap: CGFloat = 3.0
+        let interSegmentGap: CGFloat = (mode == .off) ? 8.0 : 10.0
+
+        let singleValueFont = NSFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .medium)
+        let dualLabelFont = NSFont.monospacedDigitSystemFont(ofSize: 9.0, weight: .medium)
+        let dualValueFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
+        let disambiguatedPrefixFont = NSFont.monospacedDigitSystemFont(ofSize: 10.0, weight: .medium)
+
+        let singleBaselineY = (((height - singleValueFont.capHeight) / 2.0) * 2.0).rounded() / 2.0
+        let dualCapH = dualValueFont.capHeight
+        let dualVisualH = dualCapH * 2.0 + dualRowGap
+        let dualBottomBaseline = (((height - dualVisualH) / 2.0) * 2.0).rounded() / 2.0
+        let dualTopBaseline = ((dualBottomBaseline + dualCapH + dualRowGap) * 2.0).rounded() / 2.0
+        let minDualValWidth = ceil(measureAdvanceWidth(text: "88%", font: dualValueFont))
+
+        let fallbackPrimaryLabel = String(localized: "WindowShort")
+        let fallbackSecondaryLabel = String(localized: "WeeklyPeriodShort")
+
+        var cursorX: CGFloat = 0
+        var laidOutSegments: [LaidOutMultiProviderSegment] = []
+        var hitSegments: [ProviderHitSegment] = []
+        laidOutSegments.reserveCapacity(segments.count)
+        hitSegments.reserveCapacity(segments.count)
+
+        for (index, entry) in segments.enumerated() {
+            if index > 0 {
+                cursorX += interSegmentGap
+            }
+            let originX = cursorX
+            let key = entry.key
+            let iconImage = ProviderIconCatalog.menuBarProviderTemplateImage(for: entry.provider, size: iconSize)
+
+            let segmentWidth: CGFloat
+            let layout: MultiProviderSegmentLayout
+
+            if mode == .both {
+                if !key.primaryText.isEmpty, !key.secondaryText.isEmpty {
+                    let topLabel = key.primaryLabel.isEmpty ? fallbackPrimaryLabel : key.primaryLabel
+                    let bottomLabel = key.secondaryLabel.isEmpty ? fallbackSecondaryLabel : key.secondaryLabel
+                    let labelColWidth = ceil(max(
+                        measureAdvanceWidth(text: topLabel, font: dualLabelFont),
+                        measureAdvanceWidth(text: bottomLabel, font: dualLabelFont)
+                    ))
+                    let valueColWidth = max(
+                        minDualValWidth,
+                        ceil(max(
+                            measureAdvanceWidth(text: key.primaryText, font: dualValueFont),
+                            measureAdvanceWidth(text: key.secondaryText, font: dualValueFont)
+                        ))
+                    )
+                    let valueColRightOffset = dualTextOffset + labelColWidth + dualColGap + valueColWidth
+                    segmentWidth = ceil(valueColRightOffset)
+                    layout = .dual(
+                        topLabel: topLabel,
+                        bottomLabel: bottomLabel,
+                        topText: key.primaryText,
+                        bottomText: key.secondaryText,
+                        topSeverity: key.primarySeverity,
+                        bottomSeverity: key.secondarySeverity,
+                        valueColRightOffset: valueColRightOffset
+                    )
+                } else if !key.primaryText.isEmpty, !key.primaryLabel.isEmpty {
+                    let prefixWidth = measureAdvanceWidth(text: key.primaryLabel, font: disambiguatedPrefixFont)
+                    let valueWidth = measureAdvanceWidth(text: key.primaryText, font: singleValueFont)
+                    let valueStartOffset = dualTextOffset + prefixWidth + disambiguatedPrefixGap
+                    segmentWidth = ceil(valueStartOffset + valueWidth)
+                    layout = .singleDisambiguated(
+                        label: key.primaryLabel,
+                        text: key.primaryText,
+                        severity: key.primarySeverity,
+                        valueStartOffset: valueStartOffset
+                    )
+                } else if !key.primaryText.isEmpty {
+                    let valueWidth = measureAdvanceWidth(text: key.primaryText, font: singleValueFont)
+                    segmentWidth = ceil(iconSize + singlePercentGap + valueWidth)
+                    layout = .singlePercent(text: key.primaryText, severity: key.primarySeverity)
+                } else if !key.secondaryText.isEmpty {
+                    let windowLabel = key.secondaryLabel.isEmpty ? fallbackSecondaryLabel : key.secondaryLabel
+                    let prefixWidth = measureAdvanceWidth(text: windowLabel, font: disambiguatedPrefixFont)
+                    let valueWidth = measureAdvanceWidth(text: key.secondaryText, font: singleValueFont)
+                    let valueStartOffset = dualTextOffset + prefixWidth + disambiguatedPrefixGap
+                    segmentWidth = ceil(valueStartOffset + valueWidth)
+                    layout = .singleDisambiguated(
+                        label: windowLabel,
+                        text: key.secondaryText,
+                        severity: key.secondarySeverity,
+                        valueStartOffset: valueStartOffset
+                    )
+                } else {
+                    segmentWidth = iconSize
+                    layout = .iconOnly
+                }
+            } else if mode == .off || key.primaryText.isEmpty {
+                segmentWidth = iconSize
+                layout = .iconOnly
+            } else {
+                let valueWidth = measureAdvanceWidth(text: key.primaryText, font: singleValueFont)
+                segmentWidth = ceil(iconSize + singlePercentGap + valueWidth)
+                layout = .singlePercent(text: key.primaryText, severity: key.primarySeverity)
+            }
+
+            laidOutSegments.append(
+                LaidOutMultiProviderSegment(
+                    originX: originX,
+                    iconImage: iconImage,
+                    layout: layout
+                )
+            )
+            hitSegments.append(
+                ProviderHitSegment(
+                    provider: entry.provider,
+                    minX: originX,
+                    maxX: originX + segmentWidth
+                )
+            )
+            cursorX = originX + segmentWidth
+        }
+
+        let totalWidth = max(iconSize, ceil(cursorX))
+        let useTemplate = laidOutSegments.allSatisfy { $0.layout.isAllNormalSeverity }
+        let warnColor = MenuBarPalette.semanticWarn
+        let dangerColor = MenuBarPalette.semanticDanger
+        let frozenSegments = laidOutSegments
+
+        let compositeImage = NSImage(size: NSSize(width: totalWidth, height: height), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else {
+                return false
+            }
+
+            context.saveGState()
+            context.translateBy(x: rect.minX, y: rect.minY)
+
+            let iconTintColor: NSColor = useTemplate ? NSColor.black : NSColor.labelColor
+            let dualLabelColor: NSColor = useTemplate
+                ? NSColor.black.withAlphaComponent(0.56)
+                : NSColor.labelColor.withAlphaComponent(0.58)
+            let disambiguatedLabelColor: NSColor = useTemplate
+                ? NSColor.black.withAlphaComponent(0.58)
+                : NSColor.labelColor.withAlphaComponent(0.58)
+
+            for segment in frozenSegments {
+                let originX = segment.originX
+                let iconRect = NSRect(x: originX, y: iconY, width: iconSize, height: iconSize)
+                drawTintedIcon(segment.iconImage, in: iconRect, tintColor: iconTintColor, context: context)
+
+                switch segment.layout {
+                case .iconOnly:
+                    break
+
+                case let .singlePercent(text, severity):
+                    let valueColor = resolvedValueColor(
+                        for: severity,
+                        useTemplate: useTemplate,
+                        warnColor: warnColor,
+                        dangerColor: dangerColor
+                    )
+                    drawCTLine(
+                        text: text,
+                        font: singleValueFont,
+                        color: valueColor,
+                        at: CGPoint(x: originX + iconSize + singlePercentGap, y: singleBaselineY),
+                        in: context
+                    )
+
+                case let .singleDisambiguated(label, text, severity, valueStartOffset):
+                    let valueColor = resolvedValueColor(
+                        for: severity,
+                        useTemplate: useTemplate,
+                        warnColor: warnColor,
+                        dangerColor: dangerColor
+                    )
+                    drawCTLine(
+                        text: label,
+                        font: disambiguatedPrefixFont,
+                        color: disambiguatedLabelColor,
+                        at: CGPoint(x: originX + dualTextOffset, y: singleBaselineY),
+                        in: context
+                    )
+                    drawCTLine(
+                        text: text,
+                        font: singleValueFont,
+                        color: valueColor,
+                        at: CGPoint(x: originX + valueStartOffset, y: singleBaselineY),
+                        in: context
+                    )
+
+                case let .dual(topLabel, bottomLabel, topText, bottomText, topSeverity, bottomSeverity, valueColRightOffset):
+                    let topValueColor = resolvedValueColor(
+                        for: topSeverity,
+                        useTemplate: useTemplate,
+                        warnColor: warnColor,
+                        dangerColor: dangerColor
+                    )
+                    let bottomValueColor = resolvedValueColor(
+                        for: bottomSeverity,
+                        useTemplate: useTemplate,
+                        warnColor: warnColor,
+                        dangerColor: dangerColor
+                    )
+                    drawCTLine(
+                        text: topLabel,
+                        font: dualLabelFont,
+                        color: dualLabelColor,
+                        at: CGPoint(x: originX + dualTextOffset, y: dualTopBaseline),
+                        in: context
+                    )
+                    drawCTLine(
+                        text: bottomLabel,
+                        font: dualLabelFont,
+                        color: dualLabelColor,
+                        at: CGPoint(x: originX + dualTextOffset, y: dualBottomBaseline),
+                        in: context
+                    )
+                    drawRightAlignedCTLine(
+                        text: topText,
+                        font: dualValueFont,
+                        color: topValueColor,
+                        rightX: originX + valueColRightOffset,
+                        baselineY: dualTopBaseline,
+                        in: context
+                    )
+                    drawRightAlignedCTLine(
+                        text: bottomText,
+                        font: dualValueFont,
+                        color: bottomValueColor,
+                        rightX: originX + valueColRightOffset,
+                        baselineY: dualBottomBaseline,
+                        in: context
+                    )
+                }
+            }
+
+            context.restoreGState()
+            return true
+        }
+        compositeImage.isTemplate = useTemplate
+        return (compositeImage, hitSegments)
     }
 
     // MARK: - Prewarmed Split-Rail Panel Construction (472pt total = 136pt rail + 336pt detail)
@@ -1082,27 +1457,89 @@ public final class MenuBarController: NSObject {
         if isContextMenuClick {
             showContextMenu()
         } else {
-            togglePanel()
+            let hitProvider = hitTestedProvider(for: currentEvent)
+            togglePanel(hitProvider: hitProvider)
         }
     }
 
-    private func togglePanel() {
+    private func hitTestedProvider(for event: NSEvent?) -> ProviderID? {
+        guard !renderedProviderHitSegments.isEmpty,
+              let event,
+              let button = statusItem?.button
+        else {
+            return nil
+        }
+
+        let buttonPoint: NSPoint
+        if event.window === button.window {
+            buttonPoint = button.convert(event.locationInWindow, from: nil)
+        } else if let buttonWindow = button.window {
+            let windowPoint = buttonWindow.convertPoint(fromScreen: NSEvent.mouseLocation)
+            buttonPoint = button.convert(windowPoint, from: nil)
+        } else {
+            return nil
+        }
+        let imageWidth = button.image?.size.width ?? renderedProviderHitSegments.last?.maxX ?? 0
+        let imageOriginX = (button.bounds.width - imageWidth) / 2.0
+        let localX = buttonPoint.x - imageOriginX
+
+        for index in renderedProviderHitSegments.indices {
+            let segment = renderedProviderHitSegments[index]
+            let lowerBound: CGFloat
+            if index == 0 {
+                lowerBound = -.greatestFiniteMagnitude
+            } else {
+                let previous = renderedProviderHitSegments[index - 1]
+                lowerBound = (previous.maxX + segment.minX) / 2.0
+            }
+
+            let upperBound: CGFloat
+            if index == renderedProviderHitSegments.count - 1 {
+                upperBound = .greatestFiniteMagnitude
+            } else {
+                let next = renderedProviderHitSegments[index + 1]
+                upperBound = (segment.maxX + next.minX) / 2.0
+            }
+
+            if localX >= lowerBound && localX < upperBound {
+                return segment.provider
+            }
+        }
+        return renderedProviderHitSegments.last?.provider
+    }
+
+    private func togglePanel(hitProvider: ProviderID? = nil) {
         guard let panel else { return }
         if panel.isVisible {
+            if let hitProvider, hitProvider != selectedProvider {
+                selectProvider(hitProvider)
+                return
+            }
             panel.dismissPanel()
             return
         }
-        openPanel(panel)
+        if let hitProvider {
+            if selectedProvider != hitProvider {
+                selectedProvider = hitProvider
+                needsPanelSync = true
+            }
+            if let snapshot = latestSnapshot {
+                lastObservedMenuBarProvider = snapshot.menuBarProvider
+            }
+        }
+        openPanel(panel, preserveSelectedProvider: hitProvider != nil)
     }
 
-    private func openPanel(_ panel: MenuBarPanel) {
+    private func openPanel(_ panel: MenuBarPanel, preserveSelectedProvider: Bool = false) {
         let startTime = CACurrentMediaTime()
         runtime.noteUserInteractiveActivity()
 
         // Hot path reads in-memory snapshot ONLY (zero disk, Keychain, or network I/O).
         let snapshot = latestSnapshot ?? runtime.snapshot
         let previousProvider = selectedProvider
-        resolveSelectedProviderIfEmpty(in: snapshot)
+        if !preserveSelectedProvider {
+            resolveSelectedProviderIfEmpty(in: snapshot)
+        }
 
         let now = Date()
         let currentMinuteBucket = Int(now.timeIntervalSince1970 / 60.0)
@@ -1195,6 +1632,34 @@ public final class MenuBarController: NSObject {
         refreshItem.target = self
         menu.addItem(refreshItem)
 
+        menu.addItem(.separator())
+
+        let snapshot = latestSnapshot ?? runtime.snapshot
+        let selectedProviders = Set(snapshot.resolvedMenuBarProviders())
+        let providersMenuTitle = String(localized: "Menu Bar Providers")
+        let providersMenuItem = NSMenuItem(
+            title: providersMenuTitle,
+            action: nil,
+            keyEquivalent: ""
+        )
+        let providersSubmenu = NSMenu(title: providersMenuTitle)
+        providersSubmenu.autoenablesItems = false
+        for provider in ProviderID.allCases {
+            let isSelected = selectedProviders.contains(provider)
+            let providerItem = NSMenuItem(
+                title: provider.displayName,
+                action: #selector(handleContextToggleMenuBarProvider(_:)),
+                keyEquivalent: ""
+            )
+            providerItem.target = self
+            providerItem.state = isSelected ? .on : .off
+            providerItem.isEnabled = !(isSelected && selectedProviders.count == 1)
+            providerItem.representedObject = provider.rawValue
+            providersSubmenu.addItem(providerItem)
+        }
+        providersMenuItem.submenu = providersSubmenu
+        menu.addItem(providersMenuItem)
+
         let mainWindowItem = NSMenuItem(
             title: String(localized: "Main Window"),
             action: #selector(handleContextMainWindow(_:)),
@@ -1251,6 +1716,15 @@ public final class MenuBarController: NSObject {
 
     @objc private func handleContextRefresh(_ sender: AnyObject?) {
         runtime.refreshAll()
+    }
+
+    @objc private func handleContextToggleMenuBarProvider(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let provider = ProviderID(rawValue: rawValue)
+        else {
+            return
+        }
+        runtime.toggleMenuBarProvider(provider)
     }
 
     @objc private func handleContextMainWindow(_ sender: AnyObject?) {

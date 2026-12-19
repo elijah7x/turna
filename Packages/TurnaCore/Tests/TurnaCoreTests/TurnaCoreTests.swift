@@ -837,3 +837,173 @@ struct StateDocumentSwitchNotificationAndSplitBrainPauseTests {
         #expect(migrated.enableSwitchNotifications && migrated.splitBrainAutoPausedProviders.isEmpty)
     }
 }
+
+@Suite("StateDocument menu bar providers")
+struct StateDocumentMenuBarProvidersTests {
+    @Test("Legacy JSON without menuBarProviders decodes as nil while preserving menuBarProvider")
+    func legacyJSONWithoutMenuBarProvidersDecodesNil() throws {
+        let decoder = JSONDecoder()
+
+        let legacy = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"showMenuBarPercentage":true,"menuBarWindowMode":"7d","menuBarProvider":"codex"}"#.utf8)
+        )
+        #expect(legacy.menuBarProviders == nil)
+        #expect(legacy.menuBarProvider == .codex)
+        #expect(legacy.menuBarWindowMode == .weekly)
+
+        let minimalLegacy = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"menuBarProvider":"antigravity"}"#.utf8)
+        )
+        #expect(minimalLegacy.menuBarProviders == nil)
+        #expect(minimalLegacy.menuBarProvider == .antigravity)
+
+        let emptyLegacy = try decoder.decode(StateDocument.self, from: Data("{}".utf8))
+        #expect(emptyLegacy.menuBarProviders == nil)
+        #expect(emptyLegacy.menuBarProvider == nil)
+    }
+
+    @Test("Multi-provider StateDocument round-trips preserving canonical ProviderID.allCases order")
+    func multiProviderRoundTripPreservesCanonicalOrder() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        #expect(ProviderID.allCases == [.claude, .codex, .antigravity])
+
+        for providers in [[ProviderID.claude, .codex], [ProviderID.claude, .codex, .antigravity]] {
+            let document = StateDocument(menuBarProviders: providers)
+            let encoded = try encoder.encode(document)
+
+            let wireObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            let wireProviders = try #require(wireObject["menuBarProviders"] as? [String])
+            #expect(wireProviders == providers.map(\.rawValue))
+
+            let decoded = try decoder.decode(StateDocument.self, from: encoded)
+            #expect(decoded.menuBarProviders == providers)
+            #expect(decoded.menuBarProviders == ProviderID.allCases.filter { providers.contains($0) })
+        }
+    }
+
+    @Test("Duplicates and non-canonical order normalize to canonical order on decode and init")
+    func duplicatesAndNonCanonicalOrderNormalize() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        let decoded = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"menuBarProviders":["antigravity","claude","claude"]}"#.utf8)
+        )
+        #expect(decoded.menuBarProviders == [.claude, .antigravity])
+
+        let initialized = StateDocument(menuBarProviders: [.antigravity, .claude, .claude])
+        #expect(initialized.menuBarProviders == [.claude, .antigravity])
+
+        let decodedThree = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"menuBarProviders":["antigravity","codex","claude","codex"]}"#.utf8)
+        )
+        #expect(decodedThree.menuBarProviders == [.claude, .codex, .antigravity])
+
+        let initializedThree = StateDocument(menuBarProviders: [.antigravity, .codex, .claude, .codex])
+        #expect(initializedThree.menuBarProviders == [.claude, .codex, .antigravity])
+
+        let reencodedObject = try #require(JSONSerialization.jsonObject(with: encoder.encode(initialized)) as? [String: Any])
+        #expect(reencodedObject["menuBarProviders"] as? [String] == ["claude", "antigravity"])
+        let redecoded = try decoder.decode(StateDocument.self, from: encoder.encode(initialized))
+        #expect(redecoded.menuBarProviders == [.claude, .antigravity])
+    }
+
+    @Test("Empty and single-provider arrays collapse to nil and fall back menuBarProvider")
+    func emptyAndSingleProviderNormalization() throws {
+        let decoder = JSONDecoder()
+
+        let emptyDecoded = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"menuBarProviders":[]}"#.utf8)
+        )
+        #expect(emptyDecoded.menuBarProviders == nil)
+        #expect(emptyDecoded.menuBarProvider == nil)
+
+        let emptyInitialized = StateDocument(menuBarProviders: [])
+        #expect(emptyInitialized.menuBarProviders == nil)
+        #expect(emptyInitialized.menuBarProvider == nil)
+
+        let singleDecoded = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"menuBarProviders":["codex"]}"#.utf8)
+        )
+        #expect(singleDecoded.menuBarProviders == nil)
+        #expect(singleDecoded.menuBarProvider == .codex)
+
+        let singleInitialized = StateDocument(menuBarProviders: [.codex])
+        #expect(singleInitialized.menuBarProviders == nil)
+        #expect(singleInitialized.menuBarProvider == .codex)
+
+        let explicitDecoded = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"menuBarProvider":"claude","menuBarProviders":["codex"]}"#.utf8)
+        )
+        #expect(explicitDecoded.menuBarProviders == nil)
+        #expect(explicitDecoded.menuBarProvider == .claude)
+
+        let explicitMultiDecoded = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"menuBarProvider":"claude","menuBarProviders":["antigravity","codex"]}"#.utf8)
+        )
+        #expect(explicitMultiDecoded.menuBarProviders == [.codex, .antigravity])
+        #expect(explicitMultiDecoded.menuBarProvider == .claude)
+    }
+
+    @Test("normalizedMenuBarProviders handles nil, empty, single, duplicates, and multi-provider input")
+    func normalizedMenuBarProvidersDirectChecks() {
+        #expect(StateDocument.normalizedMenuBarProviders(nil) == nil)
+        #expect(StateDocument.normalizedMenuBarProviders([]) == nil)
+        #expect(StateDocument.normalizedMenuBarProviders([.claude]) == nil)
+        #expect(StateDocument.normalizedMenuBarProviders([.codex]) == nil)
+        #expect(StateDocument.normalizedMenuBarProviders([.antigravity]) == nil)
+
+        #expect(
+            StateDocument.normalizedMenuBarProviders([.antigravity, .claude, .claude])
+                == [.claude, .antigravity]
+        )
+        #expect(
+            StateDocument.normalizedMenuBarProviders([.codex, .antigravity, .codex])
+                == [.codex, .antigravity]
+        )
+        #expect(
+            StateDocument.normalizedMenuBarProviders([.antigravity, .claude])
+                == [.claude, .antigravity]
+        )
+        #expect(
+            StateDocument.normalizedMenuBarProviders([.codex, .claude])
+                == [.claude, .codex]
+        )
+        #expect(
+            StateDocument.normalizedMenuBarProviders([.antigravity, .codex, .claude])
+                == [.claude, .codex, .antigravity]
+        )
+        #expect(
+            StateDocument.normalizedMenuBarProviders([.claude, .codex, .antigravity, .codex])
+                == [.claude, .codex, .antigravity]
+        )
+        #expect(
+            StateDocument.normalizedMenuBarProviders([.claude, .codex])
+                == [.claude, .codex]
+        )
+    }
+
+    @Test("TurnaStateStore persists multi-provider menu bar selection")
+    func stateStorePersistsMultiProviderSelection() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("turna-menubar-providers-tests-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = TurnaStateStore(paths: TurnaPaths.sandbox(rootDirectory: root))
+        let document = StateDocument(menuBarProviders: [.claude, .codex, .antigravity])
+        try await store.saveState(document)
+
+        let reloaded = try await store.loadState()
+        #expect(reloaded.menuBarProviders == [.claude, .codex, .antigravity])
+    }
+}

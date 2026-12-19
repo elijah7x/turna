@@ -1192,6 +1192,10 @@ final class MainWindowViewModel {
         runtime.setMenuBarWindowMode(mode)
     }
 
+    func toggleMenuBarProvider(_ provider: ProviderID) {
+        runtime.toggleMenuBarProvider(provider)
+    }
+
     func setMenuBarProvider(_ provider: ProviderID) {
         runtime.setMenuBarProvider(provider)
     }

@@ -70,6 +70,7 @@ public struct TurnaUISnapshot: Equatable, Sendable {
     public var showMenuBarPercentage: Bool
     public var menuBarWindowMode: MenuBarWindowMode
     public var menuBarProvider: ProviderID
+    public var menuBarProviders: [ProviderID]
     public var codexAppRestartStrategy: CodexAppRestartStrategy
     public var enableClaudeHaikuProbe: Bool
     public var autoConsumeCodexResetCredits: Bool
@@ -100,6 +101,7 @@ public struct TurnaUISnapshot: Equatable, Sendable {
         showMenuBarPercentage: Bool = true,
         menuBarWindowMode: MenuBarWindowMode = .fiveHour,
         menuBarProvider: ProviderID = .claude,
+        menuBarProviders: [ProviderID] = [],
         codexAppRestartStrategy: CodexAppRestartStrategy = .notifyOnly,
         enableClaudeHaikuProbe: Bool = false,
         autoConsumeCodexResetCredits: Bool = false,
@@ -125,6 +127,7 @@ public struct TurnaUISnapshot: Equatable, Sendable {
         self.showMenuBarPercentage = showMenuBarPercentage
         self.menuBarWindowMode = menuBarWindowMode
         self.menuBarProvider = menuBarProvider
+        self.menuBarProviders = StateDocument.normalizedMenuBarProviders(menuBarProviders) ?? []
         self.codexAppRestartStrategy = codexAppRestartStrategy
         self.enableClaudeHaikuProbe = enableClaudeHaikuProbe
         self.autoConsumeCodexResetCredits = autoConsumeCodexResetCredits
@@ -182,6 +185,17 @@ public struct TurnaUISnapshot: Equatable, Sendable {
 
     public func policy(for provider: ProviderID) -> AutoSwitchPolicy {
         policies[provider] ?? .default
+    }
+
+    public var isMultiProviderMenuBar: Bool {
+        menuBarProviders.count >= 2
+    }
+
+    public func resolvedMenuBarProviders() -> [ProviderID] {
+        if let normalized = StateDocument.normalizedMenuBarProviders(menuBarProviders) {
+            return normalized
+        }
+        return [resolvedMenuBarProvider()]
     }
 
     public func resolvedMenuBarProvider() -> ProviderID {
@@ -1131,6 +1145,57 @@ public final class TurnaRuntime {
         persistStateMutation { doc in
             doc.menuBarProvider = provider
         }
+    }
+
+    public func setMenuBarProviders(_ providers: [ProviderID]) {
+        let selected = Set(providers)
+        let ordered = ProviderID.allCases.filter { selected.contains($0) }
+        guard !ordered.isEmpty else { return }
+
+        if ordered.count == 1 {
+            let sole = ordered[0]
+            if snapshot.menuBarProviders.isEmpty && snapshot.menuBarProvider == sole {
+                return
+            }
+            updateSnapshot { next in
+                next.menuBarProviders = []
+                next.menuBarProvider = sole
+            }
+            persistStateMutation { doc in
+                doc.menuBarProviders = nil
+                doc.menuBarProvider = sole
+            }
+            return
+        }
+
+        let updatedFocusProvider: ProviderID? = ordered.contains(snapshot.menuBarProvider) ? nil : ordered[0]
+        if snapshot.menuBarProviders == ordered && updatedFocusProvider == nil {
+            return
+        }
+        updateSnapshot { next in
+            next.menuBarProviders = ordered
+            if let updatedFocusProvider {
+                next.menuBarProvider = updatedFocusProvider
+            }
+        }
+        persistStateMutation { doc in
+            doc.menuBarProviders = ordered
+            if let updatedFocusProvider {
+                doc.menuBarProvider = updatedFocusProvider
+            }
+        }
+    }
+
+    public func toggleMenuBarProvider(_ provider: ProviderID) {
+        var selected = Set(snapshot.resolvedMenuBarProviders())
+        if selected.contains(provider) {
+            guard selected.count > 1 else { return }
+            selected.remove(provider)
+        } else {
+            selected.insert(provider)
+        }
+        let ordered = ProviderID.allCases.filter { selected.contains($0) }
+        setMenuBarProviders(ordered)
     }
 
     public func setShowMenuBarPercentage(_ show: Bool) {
@@ -2897,6 +2962,7 @@ public final class TurnaRuntime {
             next.showMenuBarPercentage = hydratedStateDoc.menuBarWindowMode != .off
             next.menuBarWindowMode = hydratedStateDoc.menuBarWindowMode
             next.menuBarProvider = resolvedInitialMenuBarProvider
+            next.menuBarProviders = StateDocument.normalizedMenuBarProviders(hydratedStateDoc.menuBarProviders) ?? []
             next.codexAppRestartStrategy = hydratedStateDoc.codexAppRestartStrategy
             next.enableClaudeHaikuProbe = hydratedStateDoc.enableClaudeHaikuProbe
             next.autoConsumeCodexResetCredits = hydratedStateDoc.autoConsumeCodexResetCredits

@@ -929,6 +929,22 @@
         }
       }
     },
+    "Applies to every provider selected for the menu bar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to every provider selected for the menu bar."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用于菜单栏已勾选的每家服务商。"
+          }
+        }
+      }
+    },
     "Asks Codex.app to quit cleanly and reopen after switching; active CLI sessions are never interrupted.": {
       "localizations": {
         "en": {
@@ -2945,6 +2961,22 @@
         }
       }
     },
+    "Menu Bar Providers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu Bar Providers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "菜单栏显示服务商"
+          }
+        }
+      }
+    },
     "Menu Bar Usage Display": {
       "localizations": {
         "en": {
@@ -4705,6 +4737,22 @@
         }
       }
     },
+    "Showing %lld providers side by side in the menu bar. Click any icon to jump directly to it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing %lld providers side by side in the menu bar. Click any icon to jump directly to it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "菜单栏正并排显示 %lld 家服务商，点击对应图标可直达该服务商。"
+          }
+        }
+      }
+    },
     "Shows a reminder banner so you can restart Codex.app when convenient.": {
       "localizations": {
         "en": {
@@ -4717,6 +4765,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "切号后显示提示横幅，方便你在合适的时候重启 Codex.app。"
+          }
+        }
+      }
+    },
+    "Shows the focused provider by default. Select multiple to display them side by side.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows the focused provider by default. Select multiple to display them side by side."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认仅显示当前聚焦的服务商；多选可在菜单栏并排展示多家。"
           }
         }
       }

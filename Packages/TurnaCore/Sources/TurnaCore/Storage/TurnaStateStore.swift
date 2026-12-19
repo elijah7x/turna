@@ -57,6 +57,7 @@ public struct StateDocument: Codable, Equatable, Sendable {
     public var showMenuBarPercentage: Bool
     public var menuBarWindowMode: MenuBarWindowMode
     public var menuBarProvider: ProviderID?
+    public var menuBarProviders: [ProviderID]?
     public var codexAppRestartStrategy: CodexAppRestartStrategy
     public var enableClaudeHaikuProbe: Bool
     public var autoConsumeCodexResetCredits: Bool
@@ -91,16 +92,27 @@ public struct StateDocument: Codable, Equatable, Sendable {
         menuBarWindowMode: MenuBarWindowMode? = nil,
         menuBarProvider: ProviderID? = nil,
         enableSwitchNotifications: Bool = false,
-        splitBrainAutoPausedProviders: Set<ProviderID> = []
+        splitBrainAutoPausedProviders: Set<ProviderID> = [],
+        menuBarProviders: [ProviderID]? = nil
     ) {
         let resolvedMode = menuBarWindowMode ?? (showMenuBarPercentage ? .fiveHour : .off)
+        let orderedMenuBarProviders = Self.orderedUniqueProviders(menuBarProviders)
         self.schemaVersion = schemaVersion
         self.activeAccountIDs = activeAccountIDs
         self.snapshots = snapshots
         self.policies = policies
         self.showMenuBarPercentage = resolvedMode != .off
         self.menuBarWindowMode = resolvedMode
-        self.menuBarProvider = menuBarProvider
+        if orderedMenuBarProviders.count >= 2 {
+            self.menuBarProvider = menuBarProvider
+            self.menuBarProviders = orderedMenuBarProviders
+        } else if orderedMenuBarProviders.count == 1 {
+            self.menuBarProvider = menuBarProvider ?? orderedMenuBarProviders[0]
+            self.menuBarProviders = nil
+        } else {
+            self.menuBarProvider = menuBarProvider
+            self.menuBarProviders = nil
+        }
         self.codexAppRestartStrategy = codexAppRestartStrategy
         self.enableClaudeHaikuProbe = enableClaudeHaikuProbe
         self.autoConsumeCodexResetCredits = autoConsumeCodexResetCredits
@@ -116,6 +128,17 @@ public struct StateDocument: Codable, Equatable, Sendable {
         self.keychainPartitionRepairVersion = keychainPartitionRepairVersion
     }
 
+    public static func normalizedMenuBarProviders(_ providers: [ProviderID]?) -> [ProviderID]? {
+        let ordered = orderedUniqueProviders(providers)
+        return ordered.count >= 2 ? ordered : nil
+    }
+
+    private static func orderedUniqueProviders(_ providers: [ProviderID]?) -> [ProviderID] {
+        guard let providers, !providers.isEmpty else { return [] }
+        let selected = Set(providers)
+        return ProviderID.allCases.filter { selected.contains($0) }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
         case activeAccountIDs
@@ -124,6 +147,7 @@ public struct StateDocument: Codable, Equatable, Sendable {
         case showMenuBarPercentage
         case menuBarWindowMode
         case menuBarProvider
+        case menuBarProviders
         case codexAppRestartStrategy
         case enableClaudeHaikuProbe
         case autoConsumeCodexResetCredits
@@ -149,7 +173,19 @@ public struct StateDocument: Codable, Equatable, Sendable {
         self.showMenuBarPercentage = decodedShowMenuBarPercentage
         self.menuBarWindowMode = try container.decodeIfPresent(MenuBarWindowMode.self, forKey: .menuBarWindowMode)
             ?? (decodedShowMenuBarPercentage ? .fiveHour : .off)
-        self.menuBarProvider = try container.decodeIfPresent(ProviderID.self, forKey: .menuBarProvider)
+        let decodedMenuBarProvider = try container.decodeIfPresent(ProviderID.self, forKey: .menuBarProvider)
+        let decodedMenuBarProviders = try container.decodeIfPresent([ProviderID].self, forKey: .menuBarProviders)
+        let orderedMenuBarProviders = Self.orderedUniqueProviders(decodedMenuBarProviders)
+        if orderedMenuBarProviders.count >= 2 {
+            self.menuBarProvider = decodedMenuBarProvider
+            self.menuBarProviders = orderedMenuBarProviders
+        } else if orderedMenuBarProviders.count == 1 {
+            self.menuBarProvider = decodedMenuBarProvider ?? orderedMenuBarProviders[0]
+            self.menuBarProviders = nil
+        } else {
+            self.menuBarProvider = decodedMenuBarProvider
+            self.menuBarProviders = nil
+        }
         self.codexAppRestartStrategy = try container.decodeIfPresent(CodexAppRestartStrategy.self, forKey: .codexAppRestartStrategy) ?? .notifyOnly
         self.enableClaudeHaikuProbe = try container.decodeIfPresent(Bool.self, forKey: .enableClaudeHaikuProbe) ?? false
         self.autoConsumeCodexResetCredits = try container.decodeIfPresent(Bool.self, forKey: .autoConsumeCodexResetCredits) ?? false

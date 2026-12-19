@@ -48,7 +48,21 @@ struct SettingsAndDiagnosticsView: View {
     // MARK: - 1. General (.general)
 
     private var generalSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let selectedMenuBarProviders = viewModel.snapshot.resolvedMenuBarProviders()
+        let selectedProviderSet = Set(selectedMenuBarProviders)
+        let isMultiProviderMenuBar = viewModel.snapshot.isMultiProviderMenuBar
+        let menuBarProvidersSubtitle = isMultiProviderMenuBar
+            ? String(
+                localized: "Showing \(selectedMenuBarProviders.count) providers side by side in the menu bar. Click any icon to jump directly to it."
+            )
+            : String(
+                localized: "Shows the focused provider by default. Select multiple to display them side by side."
+            )
+        let menuBarUsageDisplaySubtitle = isMultiProviderMenuBar
+            ? String(localized: "Applies to every provider selected for the menu bar.")
+            : String(localized: "Follows the provider currently focused in the menu bar.")
+
+        return VStack(alignment: .leading, spacing: 12) {
             sectionTitle(String(localized: "General"))
 
             TurnaSettingsTray {
@@ -72,8 +86,32 @@ struct SettingsAndDiagnosticsView: View {
                 }
 
                 TurnaSettingsRow(
+                    String(localized: "Menu Bar Providers"),
+                    subtitle: menuBarProvidersSubtitle,
+                    showTopDivider: true
+                ) {
+                    HStack(spacing: 6) {
+                        ForEach(ProviderID.allCases, id: \.self) { provider in
+                            let isSelected = selectedProviderSet.contains(provider)
+                            let isSoleSelected = isSelected && selectedMenuBarProviders.count == 1
+                            TurnaPillButton(
+                                provider.displayName,
+                                systemImage: isSelected ? "checkmark" : nil,
+                                size: .standard,
+                                prominence: isSelected ? .selected : .secondary,
+                                action: {
+                                    guard !isSoleSelected else { return }
+                                    viewModel.toggleMenuBarProvider(provider)
+                                }
+                            )
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        }
+                    }
+                }
+
+                TurnaSettingsRow(
                     String(localized: "Menu Bar Usage Display"),
-                    subtitle: String(localized: "Follows the provider currently focused in the menu bar."),
+                    subtitle: menuBarUsageDisplaySubtitle,
                     showTopDivider: true
                 ) {
                     TurnaSegmentedPicker(
