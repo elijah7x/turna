@@ -91,4 +91,4 @@ xcodebuild \
 
 ## License
 
-Released under the [MIT License](LICENSE). Copyright © 2026 elijah7x.
+Released under the [MITNC-1.0 License](LICENSE) ([https://github.com/the-shop/mitnc](https://github.com/the-shop/mitnc)). Copyright © 2026 elijah7x.
