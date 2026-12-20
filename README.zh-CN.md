@@ -91,4 +91,4 @@ xcodebuild \
 
 ## 开源许可
 
-本项目基于 [MIT License](LICENSE) 开源发布。Copyright © 2026 elijah7x。
+本项目基于 [MITNC-1.0 License](LICENSE)（[https://github.com/the-shop/mitnc](https://github.com/the-shop/mitnc)）发布。Copyright © 2026 elijah7x。
