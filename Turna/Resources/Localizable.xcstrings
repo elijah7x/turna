@@ -2161,22 +2161,6 @@
         }
       }
     },
-    "Credits & licenses": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Credits & licenses"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "致谢与许可"
-          }
-        }
-      }
-    },
     "Curate and manage your aesthetic assets so agents share your design sense": {
       "localizations": {
         "en": {
@@ -3100,7 +3084,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "许可证"
+            "value": "许可"
           }
         }
       }
@@ -3149,38 +3133,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "本机 agy CLI 登录开箱即用；仅在需要应用内直接拉起浏览器登录时，才需配置自定义 OAuth 客户端。"
-          }
-        }
-      }
-    },
-    "Local quota checks, atomic switching and storage": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local quota checks, atomic switching and storage"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地额度查询、原子切号与状态存储"
-          }
-        }
-      }
-    },
-    "MITNC-1.0 · Open-source notices": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MITNC-1.0 · Open-source notices"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MITNC-1.0 · 开源声明"
           }
         }
       }
@@ -3421,22 +3373,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "上移"
-          }
-        }
-      }
-    },
-    "Native AppKit menu bar and SwiftUI settings": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Native AppKit menu bar and SwiftUI settings"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原生 AppKit 菜单栏与 SwiftUI 设置"
           }
         }
       }
@@ -3901,22 +3837,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 GitHub 上打开此发行说明"
-          }
-        }
-      }
-    },
-    "Open-source design system and family marks": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open-source design system and family marks"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开源设计体系与家族标识"
           }
         }
       }
@@ -5389,22 +5309,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已签名磁盘映像 · 安装时校验签名与 SHA-256"
-          }
-        }
-      }
-    },
-    "Signed in-app updates and release notes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signed in-app updates and release notes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "签名应用内更新与发行说明"
           }
         }
       }

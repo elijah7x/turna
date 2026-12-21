@@ -1539,7 +1539,7 @@ struct CircleGoTextLink: View {
 
 /// Cardless book-colophon About settings page for Turna:
 /// Layer 1 live identity & update header + Layer 2 three mist disclosure trays (What's new,
-/// Update preferences, Credits & licenses).
+/// Update preferences, License).
 struct TurnaAboutColophonView: View {
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1551,7 +1551,7 @@ struct TurnaAboutColophonView: View {
     @State private var isReleaseNotesExpanded = false
     @State private var showingInstalledNotes = false
     @State private var isPreferencesExpanded = false
-    @State private var isCreditsExpanded = false
+    @State private var isLicenseExpanded = false
     @State private var isLicensePopoverPresented = false
     @State private var autoUpdateRefreshTick: Int = 0
     @State private var channelRefreshTick: Int = 0
@@ -1576,40 +1576,6 @@ struct TurnaAboutColophonView: View {
         formatter.formatOptions = [.withInternetDateTime]
         return formatter
     }()
-
-    private static let creditColumns = Array(
-        repeating: GridItem(.flexible(), spacing: 16, alignment: .topLeading),
-        count: 2
-    )
-
-    private struct CreditEntry: Identifiable {
-        let id: String
-        let name: String
-        let role: LocalizedStringResource
-    }
-
-    private static let creditEntries: [CreditEntry] = [
-        CreditEntry(
-            id: "app-update-kit",
-            name: "AppUpdateKit",
-            role: "Signed in-app updates and release notes"
-        ),
-        CreditEntry(
-            id: "turna-core",
-            name: "TurnaCore",
-            role: "Local quota checks, atomic switching and storage"
-        ),
-        CreditEntry(
-            id: "hushwood-studio",
-            name: "Hushwood Studio",
-            role: "Open-source design system and family marks"
-        ),
-        CreditEntry(
-            id: "apple-frameworks",
-            name: "Apple Frameworks",
-            role: "Native AppKit menu bar and SwiftUI settings"
-        ),
-    ]
 
     private var toggleAnimation: Animation? {
         reduceMotion ? nil : .easeInOut(duration: 0.20)
@@ -1642,7 +1608,7 @@ struct TurnaAboutColophonView: View {
 
                 updatePreferencesTray
 
-                creditsAndLicensesTray
+                licenseTray
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2150,28 +2116,25 @@ struct TurnaAboutColophonView: View {
         }
     }
 
-    // MARK: - Layer 2C: Credits & Licenses Tray
+    // MARK: - Layer 2C: License Tray
 
-    private var creditsAndLicensesTray: some View {
+    private var licenseTray: some View {
         ColophonMistDisclosureTray(
-            title: String(localized: "Credits & licenses"),
-            summary: String(localized: "MITNC-1.0 · Open-source notices"),
-            isExpanded: isCreditsExpanded
+            title: String(localized: "License"),
+            summary: "MITNC-1.0",
+            isExpanded: isLicenseExpanded
         ) {
             if let toggleAnimation {
                 withAnimation(toggleAnimation) {
-                    isCreditsExpanded.toggle()
+                    isLicenseExpanded.toggle()
                 }
             } else {
-                isCreditsExpanded.toggle()
+                isLicenseExpanded.toggle()
             }
         } content: {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 16) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(String(localized: "License"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(TurnaDesignPalette.inkSecondary)
                         Text(verbatim: "MITNC-1.0 License")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(TurnaDesignPalette.inkPrimary)
@@ -2195,27 +2158,10 @@ struct TurnaAboutColophonView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    LazyVGrid(columns: Self.creditColumns, alignment: .leading, spacing: 10) {
-                        ForEach(Self.creditEntries) { entry in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: entry.name)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(TurnaDesignPalette.inkPrimary)
-                                Text(entry.role)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(TurnaDesignPalette.inkSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-
-                    Text(String(localized: "Provider names and marks belong to their respective owners."))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(TurnaDesignPalette.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(String(localized: "Provider names and marks belong to their respective owners."))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(TurnaDesignPalette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 2)
         }
