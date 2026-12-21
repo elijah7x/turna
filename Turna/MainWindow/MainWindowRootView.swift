@@ -12,7 +12,6 @@ enum TurnaDesignMetrics {
     static let minWindowHeight: CGFloat = 600
     static let navColumnWidth: CGFloat = 88
     static let pillRailWidth: CGFloat = 46
-    static let settingsSidebarWidth: CGFloat = 228
     static let sectionSpacing: CGFloat = 36
     static let minRowHeight: CGFloat = 48
     static let standardPillHeight: CGFloat = 28
@@ -78,7 +77,7 @@ enum TurnaDesignPalette {
         dark: (1.0, 1.0, 1.0, 0.064)
     )
 
-    // Floating pill rail & secondary settings sidebar
+    // Floating pill rail
     static let pillRailFill = dynamicColor(
         light: (1.0, 1.0, 1.0, 0.50),
         dark: (1.0, 1.0, 1.0, 0.065)
@@ -98,15 +97,6 @@ enum TurnaDesignPalette {
     static let railDotRing = dynamicColor(
         light: (248.0 / 255.0, 250.0 / 255.0, 253.0 / 255.0, 0.92),
         dark: (31.0 / 255.0, 35.0 / 255.0, 44.0 / 255.0, 0.95)
-    )
-
-    static let settingsSidebarFill = dynamicColor(
-        light: (15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.042),
-        dark: (1.0, 1.0, 1.0, 0.052)
-    )
-    static let settingsNavActiveFill = dynamicColor(
-        light: (1.0, 1.0, 1.0, 0.82),
-        dark: (1.0, 1.0, 1.0, 0.13)
     )
 
     static let rowHoverFill = dynamicColor(
@@ -398,13 +388,17 @@ struct MainWindowRootView: View {
                 .ignoresSafeArea(.container, edges: .top)
 
             if viewModel.isShowingSettings {
-                settingsSecondaryRoute
-                    .transition(.opacity)
-                    .background(
-                        SettingsEscapeKeyMonitor {
-                            returnToMainWithTransition()
-                        }
-                    )
+                SettingsAndDiagnosticsView(
+                    viewModel: viewModel,
+                    onBack: { returnToMainWithTransition() }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
+                .background(
+                    SettingsEscapeKeyMonitor {
+                        handleSettingsEscape()
+                    }
+                )
             } else {
                 mainInterfaceRoute
                     .transition(.opacity)
@@ -435,6 +429,20 @@ struct MainWindowRootView: View {
             withAnimation(.easeOut(duration: 0.16)) {
                 viewModel.returnToMainInterface()
             }
+        }
+    }
+
+    private func handleSettingsEscape() {
+        if viewModel.selectedSettingsTab == .hushwood {
+            if reduceMotion {
+                viewModel.selectedSettingsTab = .general
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    viewModel.selectedSettingsTab = .general
+                }
+            }
+        } else {
+            returnToMainWithTransition()
         }
     }
 
@@ -602,90 +610,6 @@ struct MainWindowRootView: View {
             }
         }
         .scrollIndicators(.never)
-    }
-
-    // MARK: - Secondary Route: Floating Pale-Gray Settings Sidebar + Content
-
-    private var settingsSecondaryRoute: some View {
-        let topDragHeight: CGFloat = viewModel.selectedSettingsTab == .hushwood ? 20 : 56
-
-        return HStack(spacing: 0) {
-            settingsSidebar
-                .frame(width: TurnaDesignMetrics.settingsSidebarWidth)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
-                .padding(.leading, 8)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    WindowDragArea()
-                        .frame(maxWidth: .infinity, minHeight: topDragHeight, maxHeight: topDragHeight)
-
-                    SettingsAndDiagnosticsView(viewModel: viewModel)
-                        .frame(maxWidth: 680, alignment: .topLeading)
-                        .padding(.leading, 32)
-                        .padding(.trailing, 32)
-                        .padding(.bottom, 36)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-            }
-            .id(viewModel.selectedSettingsTab)
-            .scrollIndicators(.never)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(
-                reduceMotion ? nil : .easeOut(duration: 0.16),
-                value: viewModel.selectedSettingsTab
-            )
-        }
-    }
-
-    private var settingsSidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            WindowDragArea()
-                .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
-
-            SettingsBackButton(
-                title: String(localized: "Main"),
-                action: { returnToMainWithTransition() }
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(settingsCategories, id: \.tab) { item in
-                    SettingsCategoryNavButton(
-                        title: item.title,
-                        isSelected: viewModel.selectedSettingsTab == item.tab,
-                        showsUpdateDot: item.tab == .about && hasAvailableUpdate,
-                        action: { viewModel.selectedSettingsTab = item.tab }
-                    )
-                }
-            }
-            .padding(.top, 8)
-
-            WindowDragArea()
-                .frame(maxWidth: .infinity, minHeight: 16, maxHeight: .infinity)
-
-            SettingsHushwoodFooterButton(
-                isSelected: viewModel.selectedSettingsTab == .hushwood,
-                action: { viewModel.selectedSettingsTab = .hushwood }
-            )
-            .padding(.top, 6)
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: TurnaDesignMetrics.trayCornerRadius, style: .continuous)
-                .fill(TurnaDesignPalette.settingsSidebarFill)
-        )
-    }
-
-    private var settingsCategories: [(tab: SettingsTab, title: String)] {
-        [
-            (.general, String(localized: "General")),
-            (.policy, String(localized: "Switching Policy")),
-            (.providers, String(localized: "Providers & Sign-In")),
-            (.about, String(localized: "About")),
-        ]
     }
 }
 
@@ -920,103 +844,44 @@ private struct SettingsGearFABButton: View {
     }
 }
 
-private struct SettingsBackButton: View {
+struct TurnaWhisperBackButton: View {
+    static let height: CGFloat = 30
     let title: String
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                OortBackWedgeShape()
-                    .fill(isHovered ? TurnaDesignPalette.inkPrimary : TurnaDesignPalette.inkTertiary)
-                    .frame(width: 12, height: 12)
-                    .offset(x: isHovered ? -1.5 : 0)
-
-                Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isHovered ? TurnaDesignPalette.inkPrimary : TurnaDesignPalette.inkSecondary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 4)
-            .padding(.trailing, 10)
-            .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? TurnaDesignPalette.rowHoverFill : .clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
-        .onHover { isHovered = $0 }
-    }
-}
-
-private struct SettingsCategoryNavButton: View {
-    let title: String
-    let isSelected: Bool
-    let showsUpdateDot: Bool
-    let action: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    init(
-        title: String,
-        isSelected: Bool,
-        showsUpdateDot: Bool = false,
-        action: @escaping () -> Void
-    ) {
+    init(title: String = String(localized: "Back"), action: @escaping () -> Void) {
         self.title = title
-        self.isSelected = isSelected
-        self.showsUpdateDot = showsUpdateDot
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 12, weight: .medium))
+                    .accessibilityHidden(true)
+
                 Text(title)
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected || isHovered ? TurnaDesignPalette.inkPrimary : TurnaDesignPalette.inkSecondary)
+                    .font(.system(size: 13))
                     .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                if showsUpdateDot {
-                    Circle()
-                        .fill(TurnaDesignPalette.primaryActionFill)
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                }
             }
-            .padding(.leading, 22)
-            .padding(.trailing, 10)
-            .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .leading)
+            .foregroundStyle(isHovered ? TurnaDesignPalette.inkPrimary : TurnaDesignPalette.inkSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: Self.height)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(backgroundColor)
+                Capsule()
+                    .fill(isHovered ? TurnaDesignPalette.rowHoverFill : .clear)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .fixedSize(horizontal: true, vertical: false)
         .onHover { isHovered = $0 }
-    }
-
-    private var backgroundColor: Color {
-        if isSelected {
-            return TurnaDesignPalette.settingsNavActiveFill
-        }
-        if isHovered {
-            return TurnaDesignPalette.rowHoverFill
-        }
-        return .clear
+        .onDisappear { isHovered = false }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
     }
 }
 

@@ -347,7 +347,7 @@ private final class ColophonPopoverCoordinator: NSObject, NSPopoverDelegate {
     }
 }
 
-// MARK: - Frameless Dual-State Totem & Sidebar Footer Entry
+// MARK: - Frameless Dual-State Totem & Header Brand Entry
 
 /// Frameless monochrome totem that crossfades smoothly to its color variant on hover.
 struct ColophonTotem: View {
@@ -381,23 +381,20 @@ struct ColophonTotem: View {
     }
 }
 
-/// Standalone bottom-left Settings sidebar footer button aligned to `SettingsCategoryNavButton`'s 22pt text axis.
-struct SettingsHushwoodFooterButton: View {
-    let isSelected: Bool
+/// Top-right quiet Hushwood brand anchor for Turna's trayless Settings page.
+struct TurnaHushwoodHeaderButton: View {
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var isHovering = false
 
-    private var hoverAnimation: Animation? {
-        reduceMotion ? nil : .easeOut(duration: 0.10)
+    init(action: @escaping () -> Void) {
+        self.action = action
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let fillOpacity: Double = isSelected ? 0.10 : (isHovering ? 0.045 : 0)
-        let foregroundOpacity: Double = isSelected ? 0.96 : (isHovering ? 0.88 : 0.56)
+        let foregroundOpacity: Double = isHovering ? 0.88 : 0.56
 
         Button(action: action) {
             HStack(spacing: 7) {
@@ -407,6 +404,7 @@ struct SettingsHushwoodFooterButton: View {
                     .interpolation(.high)
                     .scaledToFit()
                     .frame(width: 17, height: 17)
+
                 Image("HushwoodWordmark")
                     .renderingMode(.template)
                     .resizable()
@@ -418,26 +416,22 @@ struct SettingsHushwoodFooterButton: View {
             .padding(.horizontal, 8)
             .frame(height: 30)
             .background {
-                shape.fill(ColophonPalette.overlay(fillOpacity))
-            }
-            .overlay {
-                if isSelected && colorSchemeContrast == .increased {
-                    shape.strokeBorder(TurnaDesignPalette.trayHairline, lineWidth: 0.5)
+                if isHovering {
+                    shape.fill(ColophonPalette.overlay(0.045))
                 }
             }
             .contentShape(shape)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
         }
         .buttonStyle(.plain)
-        .animation(hoverAnimation, value: isHovering)
-        .animation(hoverAnimation, value: isSelected)
+        .fixedSize(horizontal: true, vertical: false)
+        .pointerStyle(.default)
         .onHover { hovering in
             guard isHovering != hovering else { return }
             isHovering = hovering
         }
-        // Align seal leading edge (14 + 8 = 22pt) with SettingsCategoryNavButton's 22pt text axis.
-        .padding(.leading, 14)
+        .onDisappear { isHovering = false }
         .accessibilityLabel(Text(verbatim: "hushwood"))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -1656,7 +1650,7 @@ struct TurnaAboutColophonView: View {
             ColophonTotem(
                 monochromeAsset: "FamilyTotemTurna",
                 colorAsset: "FamilyTotemTurnaColor",
-                size: 58,
+                size: 56,
                 isHovering: isTotemHovering
             )
             .onHover { hovering in
@@ -1673,7 +1667,7 @@ struct TurnaAboutColophonView: View {
 
             actionSlot
         }
-        .padding(.bottom, 22)
+        .padding(.bottom, 16)
     }
 
     private var identityTitleRow: some View {

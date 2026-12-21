@@ -31,7 +31,7 @@ struct ProviderAccountsView: View {
         }
         .sheet(item: $addSheetContext) { context in
             AddOrReauthorizeAccountSheet(
-                provider: provider,
+                provider: context.provider,
                 context: context,
                 viewModel: viewModel
             )
@@ -84,6 +84,7 @@ struct ProviderAccountsView: View {
             switch action {
             case .addAccount:
                 addSheetContext = AddAccountSheetContext(
+                    provider: provider,
                     mode: .addNew,
                     prefillLabel: nil,
                     prefillClientKey: provider == .antigravity ? .enterprise : nil
@@ -91,6 +92,7 @@ struct ProviderAccountsView: View {
             case let .reauthorizeAccount(_, accountID):
                 if let targetAccount = accounts.first(where: { $0.id == accountID }) {
                     addSheetContext = AddAccountSheetContext(
+                        provider: provider,
                         mode: .reauthorize(targetAccount),
                         prefillLabel: targetAccount.label,
                         prefillClientKey: targetAccount.oauthClientKey
@@ -98,6 +100,7 @@ struct ProviderAccountsView: View {
                     )
                 } else {
                     addSheetContext = AddAccountSheetContext(
+                        provider: provider,
                         mode: .addNew,
                         prefillLabel: nil,
                         prefillClientKey: provider == .antigravity ? .enterprise : nil
@@ -157,6 +160,7 @@ struct ProviderAccountsView: View {
                     prominence: .primary,
                     action: {
                         addSheetContext = AddAccountSheetContext(
+                            provider: provider,
                             mode: .addNew,
                             prefillLabel: nil,
                             prefillClientKey: provider == .antigravity ? .enterprise : nil
@@ -243,6 +247,7 @@ struct ProviderAccountsView: View {
                     prominence: .secondary,
                     action: {
                         addSheetContext = AddAccountSheetContext(
+                            provider: provider,
                             mode: .addNew,
                             prefillLabel: nil,
                             prefillClientKey: provider == .antigravity ? .enterprise : nil
@@ -282,6 +287,7 @@ struct ProviderAccountsView: View {
                         },
                         onReauthorize: {
                             addSheetContext = AddAccountSheetContext(
+                                provider: provider,
                                 mode: .reauthorize(account),
                                 prefillLabel: account.label,
                                 prefillClientKey: account.oauthClientKey ?? (provider == .antigravity ? .enterprise : nil)
@@ -353,19 +359,20 @@ struct ProviderAccountsView: View {
 
 // MARK: - 560pt Porcelain v2.1 Add / Re-authorize Account Sheet
 
-private struct AddAccountSheetContext: Identifiable {
+struct AddAccountSheetContext: Identifiable {
     enum Mode {
         case addNew
         case reauthorize(AccountProfile)
     }
 
     let id = UUID()
+    let provider: ProviderID
     let mode: Mode
     let prefillLabel: String?
     let prefillClientKey: AntigravityOAuthClientKey?
 }
 
-private struct AddOrReauthorizeAccountSheet: View {
+struct AddOrReauthorizeAccountSheet: View {
     private enum FieldFocus: Hashable {
         case browserLabel
         case oauthClientID
@@ -662,7 +669,7 @@ private struct AddOrReauthorizeAccountSheet: View {
                     toggleOAuthDrawer()
                 } label: {
                     HStack(spacing: 8) {
-                        Text(String(localized: "Configure Custom Browser OAuth Client (Optional)"))
+                        Text(String(localized: "Browser OAuth Client (Optional)"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(TurnaDesignPalette.inkSecondary)
 
@@ -731,7 +738,7 @@ private struct AddOrReauthorizeAccountSheet: View {
                     Spacer(minLength: 8)
 
                     ModalInlineDisclosureButton(
-                        title: String(localized: "Edit"),
+                        title: String(localized: "OAuth Client"),
                         isExpanded: isOAuthDrawerExpanded,
                         isDisabled: isAnyBusy,
                         action: { toggleOAuthDrawer() }
@@ -1322,282 +1329,6 @@ private struct AddOrReauthorizeAccountSheet: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 oauthErrorMessage = MainWindowViewModel.cleanUserError(error)
-            }
-        }
-    }
-}
-
-// MARK: - Antigravity OAuth Client Configuration Sheet (Shared with Settings & Provider Banner)
-
-struct AntigravityOAuthClientSetupSheet: View {
-    private enum FieldFocus: Hashable {
-        case clientID
-        case clientSecret
-    }
-
-    let initialChannel: AntigravityOAuthClientKey
-    @Bindable var viewModel: MainWindowViewModel
-
-    @Environment(\.dismiss) private var dismiss
-    @FocusState private var focusedField: FieldFocus?
-
-    @State private var selectedChannel: AntigravityOAuthClientKey
-    @State private var clientID: String = ""
-    @State private var clientSecret: String = ""
-    @State private var statusMessage: String?
-    @State private var errorMessage: String?
-    @State private var isSaving: Bool = false
-    @State private var isImporting: Bool = false
-    @State private var activeTask: Task<Void, Never>?
-    @State private var activeOpenPanel: NSOpenPanel?
-
-    init(initialChannel: AntigravityOAuthClientKey, viewModel: MainWindowViewModel) {
-        self.initialChannel = initialChannel
-        self.viewModel = viewModel
-        _selectedChannel = State(initialValue: initialChannel)
-    }
-
-    private var isWorking: Bool {
-        isSaving || isImporting
-    }
-
-    private var canSave: Bool {
-        !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        let configured = viewModel.configuredAntigravityOAuthChannels
-        let isConfigured = configured.contains(selectedChannel)
-
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                ModalProviderCrestBox(provider: .antigravity)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(String(localized: "Antigravity Browser OAuth Client (Optional)"))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-                    Text(
-                        String(
-                            localized: "Optional configuration for direct in-app browser sign-in. Credentials are stored encrypted in your macOS Keychain."
-                        )
-                    )
-                    .font(.system(size: 12))
-                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                TurnaCircularIconButton(
-                    systemImage: "xmark",
-                    helpText: String(localized: "Close"),
-                    size: .standard,
-                    action: { cancelAndDismiss() }
-                )
-            }
-            .padding(.bottom, 2)
-
-            if let errorMessage {
-                TurnaCalmBanner(severity: .critical, text: errorMessage)
-            } else if let statusMessage {
-                TurnaCalmBanner(severity: .neutral, text: statusMessage)
-            }
-
-            TurnaModalTray(padding: 14) {
-                VStack(alignment: .leading, spacing: 11) {
-                    Text(String(localized: "Sign-In Channel"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
-
-                    AntigravityChannelCardsRow(
-                        selectedChannel: selectedChannel,
-                        configuredChannels: configured,
-                        isDisabled: isWorking,
-                        onSelect: { channel in
-                            guard selectedChannel != channel else { return }
-                            selectedChannel = channel
-                            errorMessage = nil
-                            statusMessage = nil
-                        }
-                    )
-
-                    Text(
-                        isConfigured
-                            ? String(localized: "Currently configured. Saving replaces this channel's stored client.")
-                            : String(localized: "Not configured yet.")
-                    )
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
-                }
-            }
-
-            TurnaModalTray(padding: 15) {
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ModalFieldLabel(text: String(localized: "Google OAuth Client ID"))
-                        TurnaPorcelainTextField(
-                            placeholder: "1234567890-abc.apps.googleusercontent.com",
-                            text: $clientID,
-                            isFocused: focusedField == .clientID,
-                            isDisabled: isWorking
-                        )
-                        .focused($focusedField, equals: .clientID)
-                    }
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        ModalFieldLabel(text: String(localized: "Google OAuth Client Secret"))
-                        TurnaPorcelainSecureField(
-                            placeholder: "••••••••••••",
-                            text: $clientSecret,
-                            isFocused: focusedField == .clientSecret,
-                            isDisabled: isWorking
-                        )
-                        .focused($focusedField, equals: .clientSecret)
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                TurnaPillButton(
-                    isImporting
-                        ? String(localized: "Importing…")
-                        : String(localized: "Import JSON File…"),
-                    size: .standard,
-                    prominence: .secondary,
-                    isDisabled: isWorking,
-                    action: { importFromFile() }
-                )
-
-                Spacer(minLength: 8)
-
-                TurnaPillButton(
-                    String(localized: "Done"),
-                    size: .standard,
-                    prominence: .secondary,
-                    action: { cancelAndDismiss() }
-                )
-
-                TurnaPillButton(
-                    isSaving
-                        ? String(localized: "Saving…")
-                        : String(localized: "Save Client Config"),
-                    size: .standard,
-                    prominence: .primary,
-                    isDisabled: !canSave || isWorking,
-                    action: { saveConfig() }
-                )
-            }
-            .padding(.top, 2)
-        }
-        .padding(.horizontal, 22)
-        .padding(.top, 20)
-        .padding(.bottom, 18)
-        .frame(width: 560)
-        .background(SheetInitialFocusSuppressor())
-        .onDisappear {
-            cancelAsyncWork()
-        }
-    }
-
-    private func cancelAsyncWork() {
-        activeOpenPanel?.cancel(nil)
-        activeOpenPanel = nil
-        activeTask?.cancel()
-        activeTask = nil
-    }
-
-    private func cancelAndDismiss() {
-        cancelAsyncWork()
-        dismiss()
-    }
-
-    private func saveConfig() {
-        guard !isWorking, canSave else { return }
-        errorMessage = nil
-        statusMessage = nil
-        isSaving = true
-
-        let channel = selectedChannel
-        let idValue = clientID
-        let secretValue = clientSecret
-
-        activeTask?.cancel()
-        activeTask = Task { @MainActor in
-            defer {
-                isSaving = false
-                activeTask = nil
-            }
-            do {
-                try await viewModel.saveAntigravityOAuthClientConfig(
-                    channel: channel,
-                    clientID: idValue,
-                    clientSecret: secretValue
-                )
-                guard !Task.isCancelled else { return }
-                clientID = ""
-                clientSecret = ""
-                statusMessage = String(
-                    localized: "Saved OAuth client configuration for \(TurnaMainWindowFormat.antigravityChannelLabel(channel))."
-                )
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                errorMessage = MainWindowViewModel.cleanUserError(error)
-            }
-        }
-    }
-
-    private func importFromFile() {
-        guard !isWorking else { return }
-        errorMessage = nil
-        statusMessage = nil
-        isImporting = true
-
-        activeTask?.cancel()
-        activeTask = Task { @MainActor in
-            let panel = NSOpenPanel()
-            panel.canChooseFiles = true
-            panel.canChooseDirectories = false
-            panel.allowsMultipleSelection = false
-            panel.allowedContentTypes = [.json]
-            panel.message = String(localized: "Select an antigravity-oauth-clients.json file to import.")
-            activeOpenPanel?.cancel(nil)
-            activeOpenPanel = panel
-
-            defer {
-                if activeOpenPanel === panel {
-                    activeOpenPanel = nil
-                }
-                isImporting = false
-                activeTask = nil
-            }
-
-            let response = await panel.begin()
-            guard !Task.isCancelled, response == .OK, let url = panel.url else {
-                return
-            }
-
-            do {
-                let imported = try await viewModel.importAntigravityOAuthClientConfigFile(from: url)
-                guard !Task.isCancelled else { return }
-                if !imported.contains(selectedChannel), let firstImported = imported.first {
-                    selectedChannel = firstImported
-                }
-                let channelNames = imported
-                    .sorted { $0.rawValue < $1.rawValue }
-                    .map { TurnaMainWindowFormat.antigravityChannelLabel($0) }
-                    .joined(separator: ", ")
-                statusMessage = String(
-                    localized: "Imported OAuth client configuration for \(channelNames)."
-                )
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                errorMessage = MainWindowViewModel.cleanUserError(error)
             }
         }
     }

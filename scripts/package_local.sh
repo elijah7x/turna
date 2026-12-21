@@ -195,24 +195,24 @@ fi
 echo "==> verify signature"
 codesign --verify --strict --deep "$product"
 details=$(codesign -dv --verbose=4 "$product" 2>&1)
-print -r -- "$details" | grep -q '^Authority=Developer ID Application:' || {
+grep -q '^Authority=Developer ID Application:' <<< "$details" || {
   echo "Not signed with a Developer ID Application identity." >&2
   exit 1
 }
-print -r -- "$details" | grep -q 'flags=.*runtime' || {
+grep -q 'flags=.*runtime' <<< "$details" || {
   echo "Hardened runtime is not enabled." >&2
   exit 1
 }
-print -r -- "$details" | grep -Eq '^Timestamp=.+' || {
+grep -Eq '^Timestamp=.+' <<< "$details" || {
   echo "Secure TSA timestamp is missing." >&2
   exit 1
 }
-if print -r -- "$details" | grep -q '^Timestamp=none$'; then
+if grep -q '^Timestamp=none$' <<< "$details"; then
   echo "Secure TSA timestamp is missing (Timestamp=none)." >&2
   exit 1
 fi
 entitlements=$(codesign -d --entitlements - "$product" 2>&1)
-if print -r -- "$entitlements" | grep -q 'get-task-allow'; then
+if grep -q 'get-task-allow' <<< "$entitlements"; then
   echo "Release bundle must not contain com.apple.security.get-task-allow." >&2
   exit 1
 fi

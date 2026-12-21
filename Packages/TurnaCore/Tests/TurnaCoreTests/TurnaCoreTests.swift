@@ -144,6 +144,26 @@ struct QuotaWindowTests {
         let roundTrippedBoth = try decoder.decode(StateDocument.self, from: try JSONEncoder().encode(explicitBoth))
         #expect(roundTrippedBoth == explicitBoth)
     }
+
+    @Test("StateDocument defaults codexAppRestartStrategy to notifyOnly and enableClaudeHaikuProbe to true")
+    func stateDocumentDefaultsCodexNotifyOnlyAndClaudeHaikuProbeEnabled() throws {
+        let fresh = StateDocument()
+        #expect(fresh.codexAppRestartStrategy == .notifyOnly)
+        #expect(fresh.enableClaudeHaikuProbe == true)
+
+        let decoder = JSONDecoder()
+        let emptyLegacy = try decoder.decode(StateDocument.self, from: Data("{}".utf8))
+        #expect(emptyLegacy.codexAppRestartStrategy == .notifyOnly)
+        #expect(emptyLegacy.enableClaudeHaikuProbe == true)
+
+        let partialLegacy = try decoder.decode(
+            StateDocument.self,
+            from: Data(#"{"schemaVersion":1,"hasDismissedImportWizard":true}"#.utf8)
+        )
+        #expect(partialLegacy.codexAppRestartStrategy == .notifyOnly)
+        #expect(partialLegacy.enableClaudeHaikuProbe == true)
+        #expect(partialLegacy.hasDismissedImportWizard == true)
+    }
 }
 
 @Suite("SubscriptionTier and QuarantineInfo Codable")

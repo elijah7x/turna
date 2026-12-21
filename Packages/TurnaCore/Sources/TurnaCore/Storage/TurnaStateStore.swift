@@ -79,7 +79,7 @@ public struct StateDocument: Codable, Equatable, Sendable {
         policies: [ProviderID: AutoSwitchPolicy] = [:],
         showMenuBarPercentage: Bool = true,
         codexAppRestartStrategy: CodexAppRestartStrategy = .notifyOnly,
-        enableClaudeHaikuProbe: Bool = false,
+        enableClaudeHaikuProbe: Bool = true,
         autoConsumeCodexResetCredits: Bool = false,
         consumedResetCreditKeys: [String] = [],
         lastSwitchTimestamps: [ProviderID: Date] = [:],
@@ -169,7 +169,7 @@ public struct StateDocument: Codable, Equatable, Sendable {
         let decodedMenuBarProviders = try container.decodeIfPresent([ProviderID].self, forKey: .menuBarProviders)
         self.menuBarProviders = Self.normalizedMenuBarProviders(decodedMenuBarProviders)
         self.codexAppRestartStrategy = try container.decodeIfPresent(CodexAppRestartStrategy.self, forKey: .codexAppRestartStrategy) ?? .notifyOnly
-        self.enableClaudeHaikuProbe = try container.decodeIfPresent(Bool.self, forKey: .enableClaudeHaikuProbe) ?? false
+        self.enableClaudeHaikuProbe = try container.decodeIfPresent(Bool.self, forKey: .enableClaudeHaikuProbe) ?? true
         self.autoConsumeCodexResetCredits = try container.decodeIfPresent(Bool.self, forKey: .autoConsumeCodexResetCredits) ?? false
         self.consumedResetCreditKeys = try container.decodeIfPresent([String].self, forKey: .consumedResetCreditKeys) ?? []
         self.lastSwitchTimestamps = try container.decodeIfPresent([ProviderID: Date].self, forKey: .lastSwitchTimestamps) ?? [:]

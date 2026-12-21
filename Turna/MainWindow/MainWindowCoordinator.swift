@@ -465,20 +465,10 @@ final class MainWindowViewModel {
     var selectedSection: MainWindowSection
     var lastPrimarySection: MainWindowSection
     var selectedSettingsTab: SettingsTab
+    var settingsNavigationTick: Int = 0
     var policySettingsProvider: ProviderID
     var pendingActionTicket: PendingActionTicket?
     private(set) var isAntigravityCLILoginAvailable: Bool = false
-
-    // Inline Read-Only Import Wizard state
-    var showImportWizardManually: Bool = false
-    var discoveredCandidates: [DiscoveredImportCandidate] = []
-    var selectedCandidateIDs: Set<String> = []
-    var hasCompletedInitialScan: Bool = false
-    private(set) var hasCompletedInteractiveImportScan: Bool = false
-    var isScanningImportCandidates: Bool = false
-    var isImportingCandidates: Bool = false
-    var lastImportSummary: LegacyImportSummary?
-    var importErrorMessage: String?
 
     // Ephemeral inline feedback state (cleared on teardown)
     var transientStatusMessage: String?
@@ -558,6 +548,7 @@ final class MainWindowViewModel {
         }
         selectedSettingsTab = tab
         selectedSection = .settings
+        settingsNavigationTick &+= 1
     }
 
     func returnToMainInterface() {
@@ -631,13 +622,6 @@ final class MainWindowViewModel {
 
     // MARK: - Derived Read-Only Helpers
 
-    var shouldShowImportWizard: Bool {
-        showImportWizardManually
-            || isImportingCandidates
-            || lastImportSummary != nil
-            || (snapshot.accounts.isEmpty && !snapshot.hasDismissedImportWizard)
-    }
-
     func accounts(for provider: ProviderID) -> [AccountProfile] {
         snapshot.accounts
             .filter { $0.provider == provider }
@@ -667,62 +651,11 @@ final class MainWindowViewModel {
         snapshot.policies[provider] ?? .default
     }
 
-    func isExistingManagedAccount(_ candidate: DiscoveredImportCandidate) -> Bool {
-        let profile = candidate.profile
-        let key = profile.deduplicationKey
-        let candidateEmail = Self.normalizedLowercased(profile.email)
-        let candidateAccountID = Self.normalizedLowercased(profile.providerAccountID)
-        let candidateUserID = Self.normalizedLowercased(profile.providerUserID)
-        let candidateOrgID = Self.normalizedTrimmed(profile.organizationID)
-
-        return snapshot.accounts.contains { existing in
-            guard existing.provider == profile.provider else { return false }
-            if existing.deduplicationKey == key {
-                return true
-            }
-
-            let existingEmail = Self.normalizedLowercased(existing.email)
-            let existingAccountID = Self.normalizedLowercased(existing.providerAccountID)
-            let existingUserID = Self.normalizedLowercased(existing.providerUserID)
-            let existingOrgID = Self.normalizedTrimmed(existing.organizationID)
-
-            // Never conflate two distinct Claude organizations or two distinct Codex Team seats.
-            if profile.provider == .claude,
-               let existingOrgID, let candidateOrgID,
-               existingOrgID != candidateOrgID
-            {
-                return false
-            }
-            if profile.provider == .codex {
-                if let existingUserID, let candidateUserID, existingUserID != candidateUserID {
-                    return false
-                }
-                if let existingEmail, let candidateEmail, existingEmail != candidateEmail {
-                    return false
-                }
-            }
-
-            if let existingAccountID, let candidateAccountID, existingAccountID == candidateAccountID {
-                return true
-            }
-            if let existingEmail, let candidateEmail, existingEmail == candidateEmail {
-                if existingAccountID == nil || candidateAccountID == nil {
-                    return true
-                }
-            }
-            return false
-        }
-    }
-
     private static func normalizedTrimmed(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }
         return trimmed
-    }
-
-    private static func normalizedLowercased(_ value: String?) -> String? {
-        normalizedTrimmed(value)?.lowercased()
     }
 
     func latestSplitBrainEvent(for provider: ProviderID) -> SplitBrainAuditEvent? {
@@ -830,83 +763,6 @@ final class MainWindowViewModel {
 
     func dismissSplitBrainWarning(for provider: ProviderID) {
         runtime.dismissSplitBrainWarning(for: provider)
-    }
-
-    // MARK: - Import Wizard Actions
-
-    func openImportWizardAndRescan() {
-        showImportWizardManually = true
-        lastImportSummary = nil
-        importErrorMessage = nil
-        selectPrimarySection(.overview)
-        scanImportCandidates()
-    }
-
-    func scanImportCandidatesIfNeeded() {
-        guard !hasCompletedInitialScan, !isScanningImportCandidates else { return }
-        scanImportCandidates(allowInteractivePrompt: false)
-    }
-
-    func scanImportCandidates(allowInteractivePrompt: Bool = true) {
-        guard !isScanningImportCandidates else { return }
-        isScanningImportCandidates = true
-        importErrorMessage = nil
-        lastImportSummary = nil
-
-        trackTask {
-            defer { self.isScanningImportCandidates = false }
-            let candidates = await self.runtime.scanLegacyImportCandidates(
-                allowInteractivePrompt: allowInteractivePrompt
-            )
-            guard !Task.isCancelled, !self.isTornDown else { return }
-            self.discoveredCandidates = candidates
-            self.selectedCandidateIDs = Set(
-                candidates
-                    .filter { $0.credentials != nil && !self.isExistingManagedAccount($0) }
-                    .map(\.id)
-            )
-            self.hasCompletedInitialScan = true
-            if allowInteractivePrompt {
-                self.hasCompletedInteractiveImportScan = true
-            }
-        }
-    }
-
-    func toggleCandidateSelection(_ candidateID: String) {
-        if selectedCandidateIDs.contains(candidateID) {
-            selectedCandidateIDs.remove(candidateID)
-        } else {
-            selectedCandidateIDs.insert(candidateID)
-        }
-    }
-
-    func importSelectedCandidates() {
-        guard !isImportingCandidates else { return }
-        let selected = discoveredCandidates.filter { selectedCandidateIDs.contains($0.id) }
-        guard !selected.isEmpty else { return }
-
-        showImportWizardManually = true
-        isImportingCandidates = true
-        importErrorMessage = nil
-
-        trackTask {
-            defer { self.isImportingCandidates = false }
-            do {
-                let summary = try await self.runtime.importLegacyCandidates(selected)
-                guard !Task.isCancelled, !self.isTornDown else { return }
-                self.lastImportSummary = summary
-            } catch {
-                guard !Task.isCancelled, !self.isTornDown else { return }
-                self.importErrorMessage = Self.cleanUserError(error)
-            }
-        }
-    }
-
-    func dismissImportWizard() {
-        showImportWizardManually = false
-        lastImportSummary = nil
-        importErrorMessage = nil
-        runtime.dismissImportWizard()
     }
 
     // MARK: - User-Initiated Sign-In, Live Sync & Manual Account Entry
@@ -1201,14 +1057,6 @@ final class MainWindowViewModel {
 
     func setMenuBarProvider(_ provider: ProviderID) {
         runtime.setMenuBarProvider(provider)
-    }
-
-    func setCodexAppRestartStrategy(_ strategy: CodexAppRestartStrategy) {
-        runtime.setCodexAppRestartStrategy(strategy)
-    }
-
-    func setEnableClaudeHaikuProbe(_ enabled: Bool) {
-        runtime.setEnableClaudeHaikuProbe(enabled)
     }
 
     func setAutoConsumeCodexResetCredits(_ enabled: Bool) {

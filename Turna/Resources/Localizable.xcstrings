@@ -1121,6 +1121,22 @@
         }
       }
     },
+    "Auto-switch is off for this provider. Rules apply once enabled.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-switch is off for this provider. Rules apply once enabled."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该服务商未启用自动切号，开启后以上规则生效。"
+          }
+        }
+      }
+    },
     "Auto-switch paused · Local direct, zero proxy": {
       "localizations": {
         "en": {
@@ -1265,6 +1281,22 @@
         }
       }
     },
+    "Back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
+          }
+        }
+      }
+    },
     "Back to %@": {
       "localizations": {
         "en": {
@@ -1325,6 +1357,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "在账号健康度与卡片拖拽顺位相同的情况下，决定优先切往哪个候选账号。"
+          }
+        }
+      }
+    },
+    "Browser OAuth Client (Optional)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser OAuth Client (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览器 OAuth 客户端（可选）"
           }
         }
       }
@@ -2241,6 +2289,22 @@
         }
       }
     },
+    "Custom per provider": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom per provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按服务商自定义"
+          }
+        }
+      }
+    },
     "Cut": {
       "localizations": {
         "en": {
@@ -2477,6 +2541,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "启用 %@"
+          }
+        }
+      }
+    },
+    "Enabled Providers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enabled Providers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用服务商"
           }
         }
       }
@@ -3377,6 +3457,102 @@
         }
       }
     },
+    "Multi-select · Auto-switch is enabled for %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multi-select · Auto-switch is enabled for %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可多选 · 已为 %@ 开启自动切号。"
+          }
+        }
+      }
+    },
+    "Multi-select · Auto-switch is enabled for all 3 providers.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multi-select · Auto-switch is enabled for all 3 providers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可多选 · 已为全部 3 家服务商开启自动切号。"
+          }
+        }
+      }
+    },
+    "Multi-select · Auto-switch is paused for all providers.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multi-select · Auto-switch is paused for all providers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可多选 · 已暂停全部服务商的自动切号。"
+          }
+        }
+      }
+    },
+    "Multi-select · Follows the focused provider by default. Select multiple to show side by side.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multi-select · Follows the focused provider by default. Select multiple to show side by side."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可多选 · 默认跟随当前聚焦的服务商，勾选多家可并排展示。"
+          }
+        }
+      }
+    },
+    "Multi-select · Showing %@ only. Select more to display side by side.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multi-select · Showing %@ only. Select more to display side by side."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可多选 · 当前仅在菜单栏显示 %@，继续勾选可并排展示多家。"
+          }
+        }
+      }
+    },
+    "Multi-select · Showing %lld providers side by side. Click an icon to jump to it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multi-select · Showing %lld providers side by side. Click an icon to jump to it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可多选 · 菜单栏正并排显示 %lld 家服务商，点击图标可直达。"
+          }
+        }
+      }
+    },
     "Needs Attention": {
       "localizations": {
         "en": {
@@ -3713,6 +3889,22 @@
         }
       }
     },
+    "OAuth Client": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth Client"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth 配置"
+          }
+        }
+      }
+    },
     "Official releases only. Recommended for everyday use.": {
       "localizations": {
         "en": {
@@ -3981,6 +4173,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "预览版"
+          }
+        }
+      }
+    },
+    "Provider": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务商"
           }
         }
       }
@@ -5521,6 +5729,22 @@
         }
       }
     },
+    "Switch Notifications": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Notifications"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切号通知"
+          }
+        }
+      }
+    },
     "Switch failed and rollback was incomplete. Please inspect your local login.": {
       "localizations": {
         "en": {
@@ -5597,6 +5821,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "切号策略"
+          }
+        }
+      }
+    },
+    "Switching Rules": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switching Rules"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切号规则"
           }
         }
       }

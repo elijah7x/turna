@@ -18,7 +18,6 @@ public enum MainWindowSection: String, CaseIterable, Equatable, Hashable, Sendab
 public enum SettingsTab: String, CaseIterable, Equatable, Hashable, Sendable {
     case general
     case policy
-    case providers
     case about
     case hushwood
 }
@@ -104,7 +103,7 @@ public struct TurnaUISnapshot: Equatable, Sendable {
         menuBarProvider: ProviderID = .claude,
         menuBarProviders: [ProviderID] = [],
         codexAppRestartStrategy: CodexAppRestartStrategy = .notifyOnly,
-        enableClaudeHaikuProbe: Bool = false,
+        enableClaudeHaikuProbe: Bool = true,
         autoConsumeCodexResetCredits: Bool = false,
         switchingStates: [ProviderID: SwitchingProgress] = [:],
         rollbackNotices: [ProviderID: SwitchRollbackNotice] = [:],
@@ -1202,32 +1201,6 @@ public final class TurnaRuntime {
             if let updatedAutoPausedProviders {
                 doc.splitBrainAutoPausedProviders = updatedAutoPausedProviders
             }
-        }
-    }
-
-    public func setCodexAppRestartStrategy(_ strategy: CodexAppRestartStrategy) {
-        updateSnapshot { next in
-            next.codexAppRestartStrategy = strategy
-        }
-        let codex = codexAdapter
-        enqueuePersistence { [stateStore, logger] in
-            await codex.setRestartStrategy(strategy)
-            do {
-                _ = try await stateStore.updateState { doc in
-                    doc.codexAppRestartStrategy = strategy
-                }
-            } catch {
-                logger.error(category: Self.logCategory, "Failed to persist codexAppRestartStrategy: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    public func setEnableClaudeHaikuProbe(_ enabled: Bool) {
-        updateSnapshot { next in
-            next.enableClaudeHaikuProbe = enabled
-        }
-        persistStateMutation { doc in
-            doc.enableClaudeHaikuProbe = enabled
         }
     }
 
@@ -2751,7 +2724,7 @@ public final class TurnaRuntime {
             policies: hydratedStateDoc.policies,
             now: now
         )
-        await codexAdapter.setRestartStrategy(hydratedStateDoc.codexAppRestartStrategy)
+        await codexAdapter.setRestartStrategy(.notifyOnly)
 
         liveFileFingerprints = hydratedStateDoc.liveFileFingerprints
         splitBrainAutoPausedProviders = hydratedStateDoc.splitBrainAutoPausedProviders
@@ -2950,8 +2923,8 @@ public final class TurnaRuntime {
             next.menuBarWindowMode = hydratedStateDoc.menuBarWindowMode
             next.menuBarProvider = resolvedInitialMenuBarProvider
             next.menuBarProviders = StateDocument.normalizedMenuBarProviders(hydratedStateDoc.menuBarProviders) ?? []
-            next.codexAppRestartStrategy = hydratedStateDoc.codexAppRestartStrategy
-            next.enableClaudeHaikuProbe = hydratedStateDoc.enableClaudeHaikuProbe
+            next.codexAppRestartStrategy = .notifyOnly
+            next.enableClaudeHaikuProbe = true
             next.autoConsumeCodexResetCredits = hydratedStateDoc.autoConsumeCodexResetCredits
             next.hasDismissedImportWizard = hydratedStateDoc.hasDismissedImportWizard
             next.configuredAntigravityOAuthChannels = configuredAntigravityChannels
@@ -3208,7 +3181,6 @@ public final class TurnaRuntime {
 
         let currentActiveID = snapshot.committedActiveAccountIDs[provider]
         let policy = snapshot.policy(for: provider)
-        let enableClaudeHaikuProbe = snapshot.enableClaudeHaikuProbe
         let autoConsumeCodexResetCredits = snapshot.autoConsumeCodexResetCredits
         let existingSnapshots = snapshot.snapshots
         var updatedSnapshots = existingSnapshots
@@ -3254,7 +3226,7 @@ public final class TurnaRuntime {
                 var quota = try await fetchQuotaWithFallback(
                     provider: provider,
                     account: currentAccount,
-                    enableClaudeHaikuProbe: enableClaudeHaikuProbe,
+                    enableClaudeHaikuProbe: true,
                     now: now
                 )
 

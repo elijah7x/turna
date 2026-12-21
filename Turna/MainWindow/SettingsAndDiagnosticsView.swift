@@ -1,32 +1,125 @@
+import Foundation
 import SwiftUI
 import TurnaCore
 
 struct SettingsAndDiagnosticsView: View {
-    @Bindable var viewModel: MainWindowViewModel
+    private static let scrollTopAnchorID = "settingsScrollTop"
 
-    @State private var showOAuthClientSetup = false
+    private struct NormalizedRuleSignature: Equatable {
+        let triggerPercent: Int
+        let hysteresisPercent: Int
+        let cooldownMinutes: Int
+        let rankingStrategy: CandidateRankingStrategy
+
+        init(policy: AutoSwitchPolicy) {
+            self.triggerPercent = min(max(Int((policy.triggerRemainingFraction * 100.0).rounded()), 5), 50)
+            self.hysteresisPercent = min(max(Int((policy.hysteresisFraction * 100.0).rounded()), 5), 40)
+            self.cooldownMinutes = max(1, min(15, Int((policy.cooldownSeconds / 60.0).rounded())))
+            self.rankingStrategy = policy.rankingStrategy
+        }
+    }
+
+    @Bindable var viewModel: MainWindowViewModel
+    let onBack: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isSwitchingRulesExpanded = false
+    @State private var scrollTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: TurnaDesignMetrics.sectionSpacing) {
-            switch viewModel.selectedSettingsTab {
-            case .general:
-                generalSection
-            case .policy:
-                policySection
-            case .providers:
-                providersSection
-            case .about:
-                TurnaAboutColophonView()
-            case .hushwood:
-                HushwoodStudioPage()
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: 0)
+                        .id(Self.scrollTopAnchorID)
+
+                    WindowDragArea()
+                        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+
+                    if viewModel.selectedSettingsTab == .hushwood {
+                        hushwoodColumn
+                            .transition(reduceMotion ? .identity : .opacity)
+                    } else {
+                        settingsColumn
+                            .transition(reduceMotion ? .identity : .opacity)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .onAppear {
+                scheduleScroll(to: viewModel.selectedSettingsTab, using: proxy)
+            }
+            .onChange(of: viewModel.selectedSettingsTab) { _, newTab in
+                scheduleScroll(to: newTab, using: proxy)
+            }
+            .onChange(of: viewModel.settingsNavigationTick) { _, _ in
+                scheduleScroll(to: viewModel.selectedSettingsTab, using: proxy)
+            }
+            .onDisappear {
+                scrollTask?.cancel()
+                scrollTask = nil
             }
         }
-        .sheet(isPresented: $showOAuthClientSetup) {
-            AntigravityOAuthClientSetupSheet(
-                initialChannel: .enterprise,
-                viewModel: viewModel
-            )
+    }
+
+    // MARK: - Hushwood Studio Sub-Route (.hushwood)
+
+    private var hushwoodColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                TurnaWhisperBackButton(title: String(localized: "Settings")) {
+                    selectSettingsTab(.general)
+                }
+                .padding(.leading, -6)
+
+                WindowDragArea()
+                    .frame(minWidth: 12, maxWidth: .infinity, minHeight: 30, maxHeight: 30)
+            }
+
+            HushwoodStudioPage()
         }
+        .frame(maxWidth: 640, alignment: .leading)
+        .padding(.horizontal, 36)
+        .padding(.bottom, 56)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    // MARK: - Single-Page Trayless Settings Column
+
+    private var settingsColumn: some View {
+        VStack(alignment: .leading, spacing: 30) {
+            headerBar
+
+            generalSection
+
+            autoSwitchSection
+
+            aboutSection
+        }
+        .frame(maxWidth: 580, alignment: .leading)
+        .padding(.horizontal, 36)
+        .padding(.bottom, 56)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var headerBar: some View {
+        HStack(alignment: .center, spacing: 12) {
+            TurnaWhisperBackButton(
+                title: String(localized: "Back"),
+                action: onBack
+            )
+            .padding(.leading, -6)
+
+            WindowDragArea()
+                .frame(minWidth: 12, maxWidth: .infinity, minHeight: 30, maxHeight: 30)
+
+            TurnaHushwoodHeaderButton {
+                selectSettingsTab(.hushwood)
+            }
+            .padding(.trailing, -8)
+        }
+        .padding(.bottom, -8)
     }
 
     // MARK: - 1. General (.general)
@@ -39,22 +132,22 @@ struct SettingsAndDiagnosticsView: View {
         let menuBarProvidersSubtitle: String
         if isMultiProviderMenuBar {
             menuBarProvidersSubtitle = String(
-                localized: "Showing \(selectedMenuBarProviders.count) providers side by side in the menu bar. Click any icon to jump directly to it."
+                localized: "Multi-select · Showing \(selectedMenuBarProviders.count) providers side by side. Click an icon to jump to it."
             )
         } else if let pinnedProvider = viewModel.snapshot.menuBarProviders.first {
             menuBarProvidersSubtitle = String(
-                localized: "Showing \(pinnedProvider.displayName) in the menu bar. Select more to display multiple providers side by side."
+                localized: "Multi-select · Showing \(pinnedProvider.displayName) only. Select more to display side by side."
             )
         } else {
             menuBarProvidersSubtitle = String(
-                localized: "Shows the focused provider by default. Select multiple to display them side by side."
+                localized: "Multi-select · Follows the focused provider by default. Select multiple to show side by side."
             )
         }
         let menuBarUsageDisplaySubtitle = hasExplicitMenuBarProviders
             ? String(localized: "Applies to every provider selected for the menu bar.")
             : String(localized: "Follows the provider currently focused in the menu bar.")
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             sectionTitle(String(localized: "General"))
 
             TurnaSettingsTray {
@@ -120,16 +213,69 @@ struct SettingsAndDiagnosticsView: View {
                         ]
                     )
                 }
+            }
+        }
+        .id(SettingsTab.general)
+    }
+
+    // MARK: - 2. Auto-Switch (.policy)
+
+    private var autoSwitchSection: some View {
+        let enabledProviders = ProviderID.allCases.filter { viewModel.policy(for: $0).isEnabled }
+        let enabledProvidersSubtitle: String
+        if enabledProviders.count == ProviderID.allCases.count {
+            enabledProvidersSubtitle = String(
+                localized: "Multi-select · Auto-switch is enabled for all 3 providers."
+            )
+        } else if !enabledProviders.isEmpty {
+            let enabledNames = enabledProviders.map(\.displayName).formatted(.list(type: .and))
+            enabledProvidersSubtitle = String(
+                localized: "Multi-select · Auto-switch is enabled for \(enabledNames)."
+            )
+        } else {
+            enabledProvidersSubtitle = String(
+                localized: "Multi-select · Auto-switch is paused for all providers."
+            )
+        }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionTitle(String(localized: "Auto-Switch"))
+
+            TurnaSettingsTray {
+                TurnaSettingsRow(
+                    String(localized: "Enabled Providers"),
+                    subtitle: enabledProvidersSubtitle,
+                    showTopDivider: false
+                ) {
+                    HStack(spacing: 6) {
+                        ForEach(ProviderID.allCases, id: \.self) { provider in
+                            let providerPolicy = viewModel.policy(for: provider)
+                            let isEnabled = providerPolicy.isEnabled
+                            TurnaPillButton(
+                                provider.displayName,
+                                systemImage: isEnabled ? "checkmark" : nil,
+                                size: .standard,
+                                prominence: isEnabled ? .selected : .secondary,
+                                action: {
+                                    var updated = providerPolicy
+                                    updated.isEnabled.toggle()
+                                    viewModel.updatePolicy(updated, for: provider)
+                                }
+                            )
+                            .accessibilityAddTraits(isEnabled ? .isSelected : [])
+                        }
+                    }
+                }
 
                 TurnaSettingsRow(
-                    String(localized: "Auto-Switch Notifications"),
+                    String(localized: "Switch Notifications"),
                     subtitle: String(
                         localized: "Show a macOS notification when Turna automatically switches accounts or a session expires."
                     ),
                     showTopDivider: true
                 ) {
                     Toggle(
-                        String(localized: "Auto-Switch Notifications"),
+                        String(localized: "Switch Notifications"),
                         isOn: Binding(
                             get: { viewModel.snapshot.enableSwitchNotifications },
                             set: { viewModel.setEnableSwitchNotifications($0) }
@@ -139,61 +285,105 @@ struct SettingsAndDiagnosticsView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                 }
-            }
-        }
-    }
 
-    // MARK: - 2. Auto-Switch Policy (.policy)
-
-    private var policySection: some View {
-        let provider = viewModel.policySettingsProvider
-        let currentPolicy = viewModel.policy(for: provider)
-        let cooldownMinutes = max(1, min(15, Int((currentPolicy.cooldownSeconds / 60.0).rounded())))
-        let isPolicyActive = currentPolicy.isEnabled
-        let dependentRowOpacity: Double = isPolicyActive ? 1.0 : 0.45
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                sectionTitle(String(localized: "Auto-Switch Policy"))
-
-                Spacer(minLength: 12)
-
-                TurnaSegmentedPicker(
-                    String(localized: "Select Provider Policy"),
-                    selection: $viewModel.policySettingsProvider,
-                    options: ProviderID.allCases.map { item in
-                        TurnaSegmentOption(item.displayName, value: item)
-                    }
-                )
-            }
-
-            TurnaSettingsTray {
                 TurnaSettingsRow(
-                    String(localized: "\(provider.displayName) Auto-Switch"),
-                    showTopDivider: false
+                    String(localized: "Auto-Use Expiring Codex Reset Credits"),
+                    subtitle: String(
+                        localized: "Automatically applies an expiring reset credit on a depleted active Codex account before it expires."
+                    ),
+                    showTopDivider: true
                 ) {
                     Toggle(
-                        String(localized: "\(provider.displayName) Auto-Switch"),
+                        String(localized: "Auto-Use Expiring Codex Reset Credits"),
                         isOn: Binding(
-                            get: { currentPolicy.isEnabled },
-                            set: { newValue in
-                                var updated = currentPolicy
-                                updated.isEnabled = newValue
-                                viewModel.updatePolicy(updated, for: provider)
-                            }
+                            get: { viewModel.snapshot.autoConsumeCodexResetCredits },
+                            set: { viewModel.setAutoConsumeCodexResetCredits($0) }
                         )
                     )
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
                 }
+            }
 
-                TurnaSettingsRow(
+            switchingRulesDisclosureTray
+        }
+        .id(SettingsTab.policy)
+    }
+
+    private var switchingRulesSummary: String {
+        let signatures = ProviderID.allCases.map { NormalizedRuleSignature(policy: viewModel.policy(for: $0)) }
+        guard let first = signatures.first,
+              signatures.dropFirst().allSatisfy({ $0 == first })
+        else {
+            return String(localized: "Custom per provider")
+        }
+
+        let triggerText = TurnaMainWindowFormat.remainingPercent(Double(first.triggerPercent) / 100.0)
+        let cooldownText = String(localized: "\(first.cooldownMinutes) min")
+        let rankingText: String = switch first.rankingStrategy {
+        case .balanced:
+            String(localized: "Balanced")
+        case .burnSoonestReset:
+            String(localized: "Soonest Reset")
+        }
+        return "\(triggerText) · \(cooldownText) · \(rankingText)"
+    }
+
+    private var switchingRulesDisclosureTray: some View {
+        let provider = viewModel.policySettingsProvider
+        let currentPolicy = viewModel.policy(for: provider)
+        let cooldownMinutes = max(1, min(15, Int((currentPolicy.cooldownSeconds / 60.0).rounded())))
+        let isPolicyActive = currentPolicy.isEnabled
+
+        return ColophonMistDisclosureTray(
+            title: String(localized: "Switching Rules"),
+            summary: switchingRulesSummary,
+            isExpanded: isSwitchingRulesExpanded,
+            onToggle: {
+                if reduceMotion {
+                    isSwitchingRulesExpanded.toggle()
+                } else {
+                    withAnimation(.easeInOut(duration: 0.20)) {
+                        isSwitchingRulesExpanded.toggle()
+                    }
+                }
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .center, spacing: 16) {
+                    Text(String(localized: "Provider"))
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(TurnaDesignPalette.inkPrimary)
+
+                    Spacer(minLength: 12)
+
+                    TurnaSegmentedPicker(
+                        String(localized: "Provider"),
+                        selection: $viewModel.policySettingsProvider,
+                        options: ProviderID.allCases.map { item in
+                            TurnaSegmentOption(item.displayName, value: item)
+                        }
+                    )
+                }
+
+                if !isPolicyActive {
+                    Text(
+                        String(
+                            localized: "Auto-switch is off for this provider. Rules apply once enabled."
+                        )
+                    )
+                    .font(.system(size: 12))
+                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                    .lineLimit(1)
+                }
+
+                disclosureRuleRow(
                     String(localized: "Trigger Threshold"),
                     subtitle: String(
                         localized: "Switch when the active account's 5h remaining quota drops to or below this level (weekly quota triggers at 5%)."
                     ),
-                    showTopDivider: true
+                    isEnabled: isPolicyActive
                 ) {
                     HStack(spacing: 10) {
                         Slider(
@@ -217,15 +407,13 @@ struct SettingsAndDiagnosticsView: View {
                             .frame(minWidth: 48, alignment: .trailing)
                     }
                 }
-                .opacity(dependentRowOpacity)
-                .disabled(!currentPolicy.isEnabled)
 
-                TurnaSettingsRow(
+                disclosureRuleRow(
                     String(localized: "Minimum Quota Advantage"),
                     subtitle: String(
                         localized: "Only switch if the next account has at least this much more remaining quota."
                     ),
-                    showTopDivider: true
+                    isEnabled: isPolicyActive
                 ) {
                     HStack(spacing: 10) {
                         Slider(
@@ -249,15 +437,13 @@ struct SettingsAndDiagnosticsView: View {
                             .frame(minWidth: 48, alignment: .trailing)
                     }
                 }
-                .opacity(dependentRowOpacity)
-                .disabled(!currentPolicy.isEnabled)
 
-                TurnaSettingsRow(
+                disclosureRuleRow(
                     String(localized: "Switch Cooldown"),
                     subtitle: String(
                         localized: "Minimum wait time between automatic switches for the same provider."
                     ),
-                    showTopDivider: true
+                    isEnabled: isPolicyActive
                 ) {
                     HStack(spacing: 10) {
                         Slider(
@@ -282,15 +468,13 @@ struct SettingsAndDiagnosticsView: View {
                             .frame(minWidth: 48, alignment: .trailing)
                     }
                 }
-                .opacity(dependentRowOpacity)
-                .disabled(!currentPolicy.isEnabled)
 
-                TurnaSettingsRow(
+                disclosureRuleRow(
                     String(localized: "Candidate Ranking"),
                     subtitle: String(
                         localized: "Breaks ties after account health and your drag-and-drop card order."
                     ),
-                    showTopDivider: true
+                    isEnabled: isPolicyActive
                 ) {
                     TurnaSegmentedPicker(
                         String(localized: "Candidate Ranking"),
@@ -308,155 +492,89 @@ struct SettingsAndDiagnosticsView: View {
                         ]
                     )
                 }
-                .opacity(dependentRowOpacity)
-                .disabled(!currentPolicy.isEnabled)
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    // MARK: - 3. About (.about)
+
+    private var aboutSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle(String(localized: "About"))
+
+            TurnaAboutColophonView()
+        }
+        .id(SettingsTab.about)
+    }
+
+    // MARK: - Navigation & Row Helpers
+
+    private func selectSettingsTab(_ tab: SettingsTab) {
+        if reduceMotion {
+            viewModel.selectedSettingsTab = tab
+        } else {
+            withAnimation(.easeOut(duration: 0.18)) {
+                viewModel.selectedSettingsTab = tab
             }
         }
     }
 
-    // MARK: - 3. Providers & Sign-In (.providers)
-
-    private var codexDesktopStrategySubtitle: String {
-        switch viewModel.snapshot.codexAppRestartStrategy {
-        case .notifyOnly:
-            return String(
-                localized: "Shows a reminder banner so you can restart Codex.app when convenient."
-            )
-        case .gracefulRestart:
-            return String(
-                localized: "Asks Codex.app to quit cleanly and reopen after switching; active CLI sessions are never interrupted."
-            )
-        }
-    }
-
-    private var providersSection: some View {
-        VStack(alignment: .leading, spacing: TurnaDesignMetrics.sectionSpacing) {
-            VStack(alignment: .leading, spacing: 12) {
-                sectionTitle(String(localized: "Provider Behavior"))
-
-                TurnaSettingsTray {
-                    TurnaSettingsRow(
-                        String(localized: "Codex Desktop After Switch"),
-                        subtitle: codexDesktopStrategySubtitle,
-                        showTopDivider: false
-                    ) {
-                        TurnaSegmentedPicker(
-                            String(localized: "Codex Desktop After Switch"),
-                            selection: Binding(
-                                get: { viewModel.snapshot.codexAppRestartStrategy },
-                                set: { viewModel.setCodexAppRestartStrategy($0) }
-                            ),
-                            options: [
-                                TurnaSegmentOption(
-                                    String(localized: "Notify Only"),
-                                    value: CodexAppRestartStrategy.notifyOnly
-                                ),
-                                TurnaSegmentOption(
-                                    String(localized: "Graceful Restart"),
-                                    value: .gracefulRestart
-                                ),
-                            ]
-                        )
-                    }
-
-                    TurnaSettingsRow(
-                        String(localized: "Claude Backup Quota Check"),
-                        subtitle: String(
-                            localized: "When standard usage lookup is rate-limited, sends a minimal Haiku check on the active account only."
-                        ),
-                        showTopDivider: true
-                    ) {
-                        Toggle(
-                            String(localized: "Claude Backup Quota Check"),
-                            isOn: Binding(
-                                get: { viewModel.snapshot.enableClaudeHaikuProbe },
-                                set: { viewModel.setEnableClaudeHaikuProbe($0) }
-                            )
-                        )
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                    }
-
-                    TurnaSettingsRow(
-                        String(localized: "Auto-Use Expiring Codex Reset Credits"),
-                        subtitle: String(
-                            localized: "Automatically applies an expiring reset credit on a depleted active Codex account before it expires."
-                        ),
-                        showTopDivider: true
-                    ) {
-                        Toggle(
-                            String(localized: "Auto-Use Expiring Codex Reset Credits"),
-                            isOn: Binding(
-                                get: { viewModel.snapshot.autoConsumeCodexResetCredits },
-                                set: { viewModel.setAutoConsumeCodexResetCredits($0) }
-                            )
-                        )
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                    }
+    private func scheduleScroll(to tab: SettingsTab, using proxy: ScrollViewProxy) {
+        scrollTask?.cancel()
+        scrollTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            let action = {
+                if tab == .policy {
+                    proxy.scrollTo(SettingsTab.policy, anchor: .top)
+                } else if tab == .about {
+                    proxy.scrollTo(SettingsTab.about, anchor: .top)
+                } else {
+                    proxy.scrollTo(Self.scrollTopAnchorID, anchor: .top)
                 }
             }
-
-            VStack(alignment: .leading, spacing: 12) {
-                sectionTitle(String(localized: "Sign-In & Discovery"))
-
-                TurnaSettingsTray {
-                    TurnaSettingsRow(
-                        String(localized: "Scan Local Logins & Supported Tools"),
-                        subtitle: String(
-                            localized: "Read-only discovery of local Claude, Codex, and Antigravity CLI logins and compatible switchers."
-                        ),
-                        showTopDivider: false
-                    ) {
-                        TurnaPillButton(
-                            String(localized: "Scan"),
-                            size: .standard,
-                            prominence: .secondary,
-                            action: { viewModel.openImportWizardAndRescan() }
-                        )
-                    }
-
-                    TurnaSettingsRow(
-                        String(localized: "Antigravity Browser OAuth Client (Optional)"),
-                        subtitle: antigravityOAuthStatusSubtitle,
-                        showTopDivider: true
-                    ) {
-                        TurnaPillButton(
-                            String(localized: "Configure…"),
-                            size: .standard,
-                            prominence: .secondary,
-                            action: { showOAuthClientSetup = true }
-                        )
-                    }
+            if reduceMotion {
+                action()
+            } else {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    action()
                 }
             }
+            scrollTask = nil
         }
     }
-
-    private var antigravityOAuthStatusSubtitle: String {
-        let configured = viewModel.configuredAntigravityOAuthChannels
-        if configured.contains(.enterprise) && configured.contains(.gcp) {
-            return String(localized: "Configured for Standard and Google Cloud (GCP) channels.")
-        }
-        if configured.contains(.enterprise) {
-            return String(localized: "Configured for Standard channel.")
-        }
-        if configured.contains(.gcp) {
-            return String(localized: "Configured for Google Cloud (GCP) channel.")
-        }
-        return String(
-            localized: "Local agy CLI logins work out of the box. Configure a custom OAuth client only if you need direct in-app browser sign-in."
-        )
-    }
-
-    // MARK: - Helpers
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(TurnaDesignPalette.inkSecondary)
-            .padding(.leading, 2)
+            .padding(.leading, 4)
+    }
+
+    private func disclosureRuleRow<Control: View>(
+        _ title: String,
+        subtitle: String,
+        isEnabled: Bool,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(TurnaDesignPalette.inkPrimary)
+
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(TurnaDesignPalette.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            control()
+                .fixedSize()
+        }
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .disabled(!isEnabled)
     }
 }
