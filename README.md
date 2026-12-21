@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A lightweight, native macOS menu-bar quota monitor and manual/automatic account switcher for **Claude** (Claude Code), **Codex** (Codex CLI & `Codex.app`), and **Antigravity** (`agy` CLI) — **100% local direct, zero proxy/gateway, zero traffic interception**.
+Lightweight menu bar account switcher for multi-model providers — native macOS quota monitoring and manual/automatic switching for **Claude** (Claude Code), **Codex** (Codex CLI & `Codex.app`), and **Antigravity** (`agy` CLI), **100% local direct, zero proxy/gateway, zero traffic interception**.
 
 > **System Requirements:** **macOS 15.0+ (Sequoia or later) · Apple Silicon (`arm64`) only.** macOS 14 and earlier and Intel Macs are not supported.
 

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-一款轻量级 macOS 原生菜单栏多账号额度监控与手动/自动切号工具，面向 **Claude**（Claude Code）、**Codex**（Codex CLI 与 `Codex.app`）及 **Antigravity**（`agy` CLI）——**100% 本地直连、零反代网关、零流量劫持**。
+常驻菜单栏，多模型服务商轻巧切号——macOS 原生多账号额度监控与手动/自动切换工具，面向 **Claude**（Claude Code）、**Codex**（Codex CLI 与 `Codex.app`）及 **Antigravity**（`agy` CLI），**100% 本地直连、零反代网关、零流量劫持**。
 
 > **系统要求：** **macOS 15.0+（Sequoia 及更高版本）· 仅支持 Apple Silicon（`arm64`）。** 不支持 macOS 14 及更早系统，不支持 Intel Mac。
 

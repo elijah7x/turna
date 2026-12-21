@@ -305,18 +305,34 @@
         }
       }
     },
-    "A styled token dashboard to see where it went, reflect, and share": {
+    "A reader for the AI era: agents create, you focus on reading": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A styled token dashboard to see where it went, reflect, and share"
+            "value": "A reader for the AI era: agents create, you focus on reading"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "风格化的 Token 看板，看清消耗去向，回顾并分享每次投入"
+            "value": "AI 时代的阅读器，智能体创作，你专注阅读"
+          }
+        }
+      }
+    },
+    "A styled Token dashboard to review and share your spend": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A styled Token dashboard to review and share your spend"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风格化的 Token 看板，回顾和分享你的投入"
           }
         }
       }
@@ -785,6 +801,22 @@
         }
       }
     },
+    "An elegant, zen-minded macOS cleaner and uninstaller": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An elegant, zen-minded macOS cleaner and uninstaller"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优雅、略带禅意的 macOS 清理与卸载工具"
+          }
+        }
+      }
+    },
     "An external tool switched %@ to %@. Turna adopted the current login without overwriting.": {
       "localizations": {
         "en": {
@@ -845,22 +877,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "一间专注打磨小而美工具的开源工作室，愿让日常创作更简单、更惬意。"
-          }
-        }
-      }
-    },
-    "An unhurried, zen-minded macOS cleaner and uninstaller": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An unhurried, zen-minded macOS cleaner and uninstaller"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "优雅、略带禅意的 macOS 清理与卸载工具"
           }
         }
       }
@@ -1393,22 +1409,6 @@
         }
       }
     },
-    "Calm reader for the AI era, built to focus and revise with AI": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calm reader for the AI era, built to focus and revise with AI"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 时代的专注阅读器，静心读与思，就文与 AI 直接改稿"
-          }
-        }
-      }
-    },
     "Cancel": {
       "localizations": {
         "en": {
@@ -1437,6 +1437,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "候选排序"
+          }
+        }
+      }
+    },
+    "Capture and stage fleeting ideas, then pass them to your ADE": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture and stage fleeting ideas, then pass them to your ADE"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随时截取灵感暂存，稍后传递给你的 ADE"
           }
         }
       }
@@ -2161,18 +2177,18 @@
         }
       }
     },
-    "Curate your taste as a lasting asset, and co-create with AI in it": {
+    "Curate and manage your aesthetic assets so agents share your design sense": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Curate your taste as a lasting asset, and co-create with AI in it"
+            "value": "Curate and manage your aesthetic assets so agents share your design sense"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "沉淀与管理你的审美资产，让 AI 与你带着同样品味共创"
+            "value": "沉淀与管理你的审美资产，让智能体懂你的设计理念"
           }
         }
       }
@@ -3089,6 +3105,22 @@
         }
       }
     },
+    "Lightweight menu bar account switcher for multi-model providers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lightweight menu bar account switcher for multi-model providers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常驻菜单栏，多模型服务商轻巧切号"
+          }
+        }
+      }
+    },
     "Live quota unavailable — showing cached quota.": {
       "localizations": {
         "en": {
@@ -3297,22 +3329,6 @@
         }
       }
     },
-    "Menu bar account switcher focused purely on core AI providers": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Menu bar account switcher focused purely on core AI providers"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "常驻菜单栏，只专注核心 AI 服务商的轻巧切号助手"
-          }
-        }
-      }
-    },
     "Minimize": {
       "localizations": {
         "en": {
@@ -3421,22 +3437,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "原生 AppKit 菜单栏与 SwiftUI 设置"
-          }
-        }
-      }
-    },
-    "Native macOS multi-agent workbench: let agents work, keep judgement yours": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Native macOS multi-agent workbench: let agents work, keep judgement yours"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原生 macOS 多 Agent 协同工作台，让 Agent 去忙，判断留给你"
           }
         }
       }
@@ -4125,6 +4125,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "服务商与接入"
+          }
+        }
+      }
+    },
+    "Pure native macOS ADE, making creation smoother and calmer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pure native macOS ADE, making creation smoother and calmer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 纯原生 ADE，让创造更舒心、更惬意"
           }
         }
       }
@@ -5517,22 +5533,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "稳定版"
-          }
-        }
-      }
-    },
-    "Stage edit ideas on the fly and pass them cleanly to any agent": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stage edit ideas on the fly and pass them cleanly to any agent"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "随时暂存修改灵感，一键顺畅传递给你的编码 Agent"
           }
         }
       }
