@@ -428,10 +428,13 @@ public final class MainWindowCoordinator: NSObject, NSWindowDelegate {
         viewModel = nil
         window = nil
 
-        // 4) Immediately return activation policy to background menu-bar accessory mode.
+        // 4) Purge offscreen Hushwood forest backdrop images before returning freed pages.
+        HushwoodForestBackdrop.clearCache()
+
+        // 5) Immediately return activation policy to background menu-bar accessory mode.
         NSApp.setActivationPolicy(.accessory)
 
-        // 5) After 250ms, if no main window has reopened, ask libmalloc to return freed pages.
+        // 6) After 250ms, if no main window has reopened, ask libmalloc to return freed pages.
         pressureReliefTask?.cancel()
         pressureReliefTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 250_000_000)

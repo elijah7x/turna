@@ -29,6 +29,8 @@ targets:
           - Resources/Turna.release.entitlements
       - path: CHANGELOG.md
         buildPhase: resources
+      - path: LICENSE
+        buildPhase: resources
     dependencies:
       - package: TurnaCore
       - package: AppUpdateKit

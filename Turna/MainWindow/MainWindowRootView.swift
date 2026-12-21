@@ -607,7 +607,9 @@ struct MainWindowRootView: View {
     // MARK: - Secondary Route: Floating Pale-Gray Settings Sidebar + Content
 
     private var settingsSecondaryRoute: some View {
-        HStack(spacing: 0) {
+        let topDragHeight: CGFloat = viewModel.selectedSettingsTab == .hushwood ? 20 : 56
+
+        return HStack(spacing: 0) {
             settingsSidebar
                 .frame(width: TurnaDesignMetrics.settingsSidebarWidth)
                 .padding(.top, 8)
@@ -617,7 +619,7 @@ struct MainWindowRootView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     WindowDragArea()
-                        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+                        .frame(maxWidth: .infinity, minHeight: topDragHeight, maxHeight: topDragHeight)
 
                     SettingsAndDiagnosticsView(viewModel: viewModel)
                         .frame(maxWidth: 680, alignment: .topLeading)
@@ -630,14 +632,6 @@ struct MainWindowRootView: View {
             .id(viewModel.selectedSettingsTab)
             .scrollIndicators(.never)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .topTrailing) {
-                if viewModel.selectedSettingsTab == .about {
-                    TurnaAboutStickyPills()
-                        .padding(.top, 14)
-                        .padding(.trailing, 20)
-                        .transition(.opacity)
-                }
-            }
             .animation(
                 reduceMotion ? nil : .easeOut(duration: 0.16),
                 value: viewModel.selectedSettingsTab
@@ -669,9 +663,15 @@ struct MainWindowRootView: View {
 
             WindowDragArea()
                 .frame(maxWidth: .infinity, minHeight: 16, maxHeight: .infinity)
+
+            SettingsHushwoodFooterButton(
+                isSelected: viewModel.selectedSettingsTab == .hushwood,
+                action: { viewModel.selectedSettingsTab = .hushwood }
+            )
+            .padding(.top, 6)
         }
         .padding(.horizontal, 10)
-        .padding(.bottom, 14)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: TurnaDesignMetrics.trayCornerRadius, style: .continuous)

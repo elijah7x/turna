@@ -305,6 +305,22 @@
         }
       }
     },
+    "A styled token dashboard to see where it went, reflect, and share": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A styled token dashboard to see where it went, reflect, and share"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "风格化的 Token 看板，看清消耗去向，回顾并分享每次投入"
+          }
+        }
+      }
+    },
     "About": {
       "localizations": {
         "en": {
@@ -748,7 +764,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全部更新日志"
+            "value": "全部发行说明"
           }
         }
       }
@@ -813,6 +829,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "检测到外部工具已将 %@ 切换为未托管账号，已暂停该服务商的自动切号。"
+          }
+        }
+      }
+    },
+    "An open-source studio crafting small, thoughtful tools to make everyday creation simpler and calmer.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An open-source studio crafting small, thoughtful tools to make everyday creation simpler and calmer."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一间专注打磨小而美工具的开源工作室，愿让日常创作更简单、更惬意。"
+          }
+        }
+      }
+    },
+    "An unhurried, zen-minded macOS cleaner and uninstaller": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An unhurried, zen-minded macOS cleaner and uninstaller"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优雅、略带禅意的 macOS 清理与卸载工具"
           }
         }
       }
@@ -1073,6 +1121,22 @@
         }
       }
     },
+    "Automatic background checks and downloads are off; you can still check manually anytime.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic background checks and downloads are off; you can still check manually anytime."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动后台检查与下载已关闭；你仍可随时手动检查更新。"
+          }
+        }
+      }
+    },
     "Automatic checks are off. Checked %@.": {
       "localizations": {
         "en": {
@@ -1117,6 +1181,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动检查已关闭，尚未检查。"
+          }
+        }
+      }
+    },
+    "Automatic updates": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新"
           }
         }
       }
@@ -1169,6 +1249,22 @@
         }
       }
     },
+    "Back to %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回 %@"
+          }
+        }
+      }
+    },
     "Balanced": {
       "localizations": {
         "en": {
@@ -1196,7 +1292,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "测试版（Beta）"
+            "value": "测试版"
           }
         }
       }
@@ -1297,6 +1393,22 @@
         }
       }
     },
+    "Calm reader for the AI era, built to focus and revise with AI": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calm reader for the AI era, built to focus and revise with AI"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 时代的专注阅读器，静心读与思，就文与 AI 直接改稿"
+          }
+        }
+      }
+    },
     "Cancel": {
       "localizations": {
         "en": {
@@ -1393,6 +1505,22 @@
         }
       }
     },
+    "Check for updates": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for updates"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查更新"
+          }
+        }
+      }
+    },
     "Check now": {
       "localizations": {
         "en": {
@@ -1405,6 +1533,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "立即检查"
+          }
+        }
+      }
+    },
+    "Checked %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@检查过"
+          }
+        }
+      }
+    },
+    "Checked just now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked just now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刚才检查过"
           }
         }
       }
@@ -1713,6 +1873,22 @@
         }
       }
     },
+    "Contact": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contact"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "联系作者"
+          }
+        }
+      }
+    },
     "Continue in Browser": {
       "localizations": {
         "en": {
@@ -1729,6 +1905,22 @@
         }
       }
     },
+    "Copied": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        }
+      }
+    },
     "Copy": {
       "localizations": {
         "en": {
@@ -1741,6 +1933,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "拷贝"
+          }
+        }
+      }
+    },
+    "Copy address": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy address"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制地址"
           }
         }
       }
@@ -1933,6 +2141,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "凭据仅存于本地钥匙串 · 本地直连零代理"
+          }
+        }
+      }
+    },
+    "Credits & licenses": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Credits & licenses"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "致谢与许可"
+          }
+        }
+      }
+    },
+    "Curate your taste as a lasting asset, and co-create with AI in it": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Curate your taste as a lasting asset, and co-create with AI in it"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沉淀与管理你的审美资产，让 AI 与你带着同样品味共创"
           }
         }
       }
@@ -2833,6 +3073,22 @@
         }
       }
     },
+    "License": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "License"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "许可证"
+          }
+        }
+      }
+    },
     "Live quota unavailable — showing cached quota.": {
       "localizations": {
         "en": {
@@ -2861,6 +3117,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "本机 agy CLI 登录开箱即用；仅在需要应用内直接拉起浏览器登录时，才需配置自定义 OAuth 客户端。"
+          }
+        }
+      }
+    },
+    "Local quota checks, atomic switching and storage": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local quota checks, atomic switching and storage"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地额度查询、原子切号与状态存储"
+          }
+        }
+      }
+    },
+    "MITNC-1.0 · Open-source notices": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MITNC-1.0 · Open-source notices"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MITNC-1.0 · 开源声明"
           }
         }
       }
@@ -2945,6 +3233,22 @@
         }
       }
     },
+    "Manual install": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual install"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动安装"
+          }
+        }
+      }
+    },
     "Manual switch": {
       "localizations": {
         "en": {
@@ -2989,6 +3293,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "菜单栏用量显示"
+          }
+        }
+      }
+    },
+    "Menu bar account switcher focused purely on core AI providers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu bar account switcher focused purely on core AI providers"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常驻菜单栏，只专注核心 AI 服务商的轻巧切号助手"
           }
         }
       }
@@ -3089,6 +3409,38 @@
         }
       }
     },
+    "Native AppKit menu bar and SwiftUI settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native AppKit menu bar and SwiftUI settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生 AppKit 菜单栏与 SwiftUI 设置"
+          }
+        }
+      }
+    },
+    "Native macOS multi-agent workbench: let agents work, keep judgement yours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native macOS multi-agent workbench: let agents work, keep judgement yours"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生 macOS 多 Agent 协同工作台，让 Agent 去忙，判断留给你"
+          }
+        }
+      }
+    },
     "Needs Attention": {
       "localizations": {
         "en": {
@@ -3165,6 +3517,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "新功能"
+          }
+        }
+      }
+    },
+    "New in %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 新增内容"
           }
         }
       }
@@ -3521,6 +3889,54 @@
         }
       }
     },
+    "Open the release on GitHub": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the release on GitHub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 GitHub 上打开此发行说明"
+          }
+        }
+      }
+    },
+    "Open-source design system and family marks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-source design system and family marks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源设计体系与家族标识"
+          }
+        }
+      }
+    },
+    "Open-source tools": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-source tools"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源作品"
+          }
+        }
+      }
+    },
     "Optional configuration for direct in-app browser sign-in. Credentials are stored encrypted in your macOS Keychain.": {
       "localizations": {
         "en": {
@@ -3677,6 +4093,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "服务商行为"
+          }
+        }
+      }
+    },
+    "Provider names and marks belong to their respective owners.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider names and marks belong to their respective owners."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各服务商名称与标识归各自权利人所有。"
           }
         }
       }
@@ -3996,7 +4428,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新日志"
+            "value": "发行说明"
           }
         }
       }
@@ -4913,6 +5345,54 @@
         }
       }
     },
+    "Signature & SHA-256 verified": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signature & SHA-256 verified"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "签名与 SHA-256 校验已通过"
+          }
+        }
+      }
+    },
+    "Signed disk image · Signature & SHA-256 checked on install": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed disk image · Signature & SHA-256 checked on install"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已签名磁盘映像 · 安装时校验签名与 SHA-256"
+          }
+        }
+      }
+    },
+    "Signed in-app updates and release notes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in-app updates and release notes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "签名应用内更新与发行说明"
+          }
+        }
+      }
+    },
     "Signs in with an isolated Antigravity browser session without changing your active CLI login.": {
       "localizations": {
         "en": {
@@ -5041,6 +5521,22 @@
         }
       }
     },
+    "Stage edit ideas on the fly and pass them cleanly to any agent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stage edit ideas on the fly and pass them cleanly to any agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随时暂存修改灵感，一键顺畅传递给你的编码 Agent"
+          }
+        }
+      }
+    },
     "Standard Channel": {
       "localizations": {
         "en": {
@@ -5069,6 +5565,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "备用账号 · %lld"
+          }
+        }
+      }
+    },
+    "Studio inbox": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Studio inbox"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作室邮箱"
           }
         }
       }
@@ -5293,6 +5805,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂时触发服务商限流，约 %lld 秒后重试。"
+          }
+        }
+      }
+    },
+    "The LICENSE file is missing from this copy of the app.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The LICENSE file is missing from this copy of the app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前应用包中缺少 LICENSE 文件。"
           }
         }
       }
@@ -5697,6 +6225,22 @@
         }
       }
     },
+    "Turna is open-source software released under the MITNC-1.0 License.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turna is open-source software released under the MITNC-1.0 License."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turna 基于 MITNC-1.0 许可证开源发布。"
+          }
+        }
+      }
+    },
     "Turna is up to date": {
       "localizations": {
         "en": {
@@ -5805,6 +6349,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "撤销"
+          }
+        }
+      }
+    },
+    "Up to date": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已是最新"
           }
         }
       }
@@ -5933,6 +6493,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "因文件系统错误，更新失败。"
+          }
+        }
+      }
+    },
+    "Update preferences": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update preferences"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新偏好"
           }
         }
       }
@@ -6081,6 +6657,22 @@
         }
       }
     },
+    "Updating Turna": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating Turna"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更新 Turna"
+          }
+        }
+      }
+    },
     "Verifying update…": {
       "localizations": {
         "en": {
@@ -6109,6 +6701,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "版本 %1$@（%2$@）"
+          }
+        }
+      }
+    },
+    "Version %@ available": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version %@ available"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本 %@ 可用"
           }
         }
       }
@@ -6173,6 +6781,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示"
+          }
+        }
+      }
+    },
+    "View %@ notes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View %@ notes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 %@ 更新内容"
+          }
+        }
+      }
+    },
+    "View all releases on GitHub": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View all releases on GitHub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 GitHub 上查看全部发行说明"
+          }
+        }
+      }
+    },
+    "View new in %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View new in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看 %@ 新增内容"
+          }
+        }
+      }
+    },
+    "Visit website": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visit website"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访问官网"
           }
         }
       }
@@ -6242,6 +6914,22 @@
         }
       }
     },
+    "What's new in %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What's new in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 更新内容"
+          }
+        }
+      }
+    },
     "When standard usage lookup is rate-limited, sends a minimal Haiku check on the active account only.": {
       "localizations": {
         "en": {
@@ -6291,6 +6979,22 @@
         }
       }
     },
+    "Write email": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write email"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写信"
+          }
+        }
+      }
+    },
     "Zoom": {
       "localizations": {
         "en": {
@@ -6303,6 +7007,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "缩放"
+          }
+        }
+      }
+    },
+    "about.license.view": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看"
           }
         }
       }

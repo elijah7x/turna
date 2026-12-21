@@ -20,6 +20,7 @@ public enum SettingsTab: String, CaseIterable, Equatable, Hashable, Sendable {
     case policy
     case providers
     case about
+    case hushwood
 }
 
 public enum MainWindowPendingAction: Equatable, Hashable, Sendable {
