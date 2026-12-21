@@ -24,7 +24,7 @@ Environment overrides:
   TURNA_RELEASE_VERSION    Release version override when --release-version is not passed.
                            Defaults to project.yml's MARKETING_VERSION.
   TEAM_ID                  Apple Developer Team ID (default: 5WF7HRPLRX)
-  NOTARY_PROFILE           Keychain profile for xcrun notarytool (default: Tivano-Notarize)
+  NOTARY_PROFILE           Keychain profile for xcrun notarytool (default: Notarize)
   TURNA_ARTIFACTS_ROOT     Outer artifact root outside repo (default: <repo>/../private-artifacts)
 EOF
 }
@@ -77,7 +77,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 
 TEAM_ID="${TEAM_ID:-5WF7HRPLRX}"
-NOTARY_PROFILE="${NOTARY_PROFILE:-Tivano-Notarize}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-Notarize}"
 ARTIFACTS_ROOT_RAW="${TURNA_ARTIFACTS_ROOT:-$REPO_ROOT/../private-artifacts}"
 ARTIFACTS_ROOT="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$ARTIFACTS_ROOT_RAW")"
 RELEASES_DIR="$ARTIFACTS_ROOT/releases"

@@ -102,7 +102,7 @@ Official Developer ID `Release` archive, Apple notarization, stapling, Gatekeepe
 
 - `TURNA_RELEASE_VERSION`: Release version override when `--release-version` is omitted (`X.Y.Z`, `X.Y.Z-preview.N`, or `X.Y.Z-beta.N`).
 - `TEAM_ID`: Apple Developer Team ID (default: `5WF7HRPLRX`).
-- `NOTARY_PROFILE`: `xcrun notarytool` keychain profile name (default: `Tivano-Notarize`).
+- `NOTARY_PROFILE`: `xcrun notarytool` keychain profile name (default: `Notarize`).
 - `TURNA_ARTIFACTS_ROOT`: Outer artifact directory outside the Git repository (default: `<repo>/../private-artifacts`).
 
 ### What It Does
