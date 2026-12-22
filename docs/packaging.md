@@ -31,24 +31,19 @@ Turna 通过 `AppUpdateKit` 提供 **Stable**、**Preview**、**Beta** 三个累
 | **Preview** | `X.Y.Z-preview.N`（`N >= 1`，无前导零） | 发布构建时通过 `--release-version` 注入 | `true` | 否（仅 GitHub Prerelease） |
 | **Beta** | `X.Y.Z-beta.N`（`N >= 1`，无前导零） | 发布构建时通过 `--release-version` 注入 | `true` | 否（仅 GitHub Prerelease） |
 
-### SemVer 升版策略（1.0 后家族统一标准）
+### 版本步进
 
-自 `1.0.0` 正式版起，Turna 的版本号与构建号步进规则与 Hushwood 家族应用（Token Taken ADR-0028、Markode ADR-0005、Tivano 与 `AppUpdateKit`）保持统一。正式版本号（`MARKETING_VERSION`）遵循严格三段式 `X.Y.Z` 语义化递增，升版通常由用户明确指令触发：
+步进规则全家族统一，以 [`Packages/AppUpdateKit/README.md`](../Packages/AppUpdateKit/README.md) 第 2.5 节为准：
 
-| 变更类型 | 递增位 | 示例 | 对应命令 |
-| --- | --- | --- | --- |
-| Bug 修复、性能/内存优化、本地化文案润色或细节视觉精修 | `patch`（`+0.0.1`，末位 `Z`） | `1.0.0` → `1.0.1` | `python3 scripts/bump_version.py patch` |
-| 用户可见新能力、设置/导航重大交互重构，或移除/替换用户可见功能 | `minor`（`+0.1.0`，中位 `Y`，`Z` 归零） | `1.0.0` → `1.1.0` | `python3 scripts/bump_version.py minor` |
-| 跨代架构/界面大改，或破坏性本地存储与配置 Schema 变更 | `major`（`X.0.0`，首位 `X`，`Y`/`Z` 归零） | `1.0.0` → `2.0.0` | `python3 scripts/bump_version.py major` |
-| 同版本重打或预发布构建单独推进 Build 号 | `build`（`MARKETING_VERSION` 不变） | `1.1.0 (10)` → `1.1.0 (11)` | `python3 scripts/bump_version.py build` |
+- **版本步进（Hushwood 家族统一）**：
+  - 末位（`patch`）：默认档。每次把代码改动合入 `main` 就步进一次（`python3 scripts/bump_version.py patch`），修 bug、小功能、优化都算；只改文档、CI 或脚本不步进。
+  - 中间位（`minor`）：积累的变化足够多，或有很明显的新功能、大改动时步进。首位（`major`）：框架逻辑或外观明显重做，或加入非常重磅的功能。这两档由维护者决定，Agent 只建议，不自行步进。
+  - 发版直接用 `main` 当前版本号，已发布的版本号不复用。**不能只升 build 就发版**：`build` 随版本自动递增，单独升 `build` 只用于代码没变、因打包或公证失败而重打同一个未发布版本，或同一目标版本的下一个预发布包。
 
-分级准则与预发布/Build 细则：
+预发布与 build 细则：
 
-- **Major（`X.0.0`）**：`1.0.0` 标志产品进入长期稳态；`1.0` 之后的 `major` 递增仅保留给跨代架构/UI 重塑，或不向后兼容的本地存储与配置文件 Schema 迁移。
-- **Minor（`+0.1.0`）**：面向用户的新增能力（如新增服务商支持、新额度呈现或自动切号模式）、设置与主导航的重大交互重构，以及移除或替换既有用户可见功能。
-- **Patch（`+0.0.1`）**：缺陷修复、性能与常驻内存稳态优化，以及双语文案或局部视觉精修。
 - **Prereleases（`X.Y.Z-beta.N` / `X.Y.Z-preview.N`，`N >= 1` 且无前导零）**：面向高风险改动（服务商协议重写、切号文件锁/Keychain 凭据迁移或自更新器变更），在晋升 `Stable` 前先通过发布构建期参数 `--release-version`（或 `TURNA_RELEASE_VERSION`）注入预发布后缀（**严禁写入 `project.yml`**）；仅发布为 GitHub Prerelease（`prerelease = true`），绝不收录进静态 `updates.json`。
-- **Build（`CURRENT_PROJECT_VERSION`）**：在共享 `io.github.elijah7x.Turna` 的全渠道与全分支范围内保持**严格单调递增的无前导零正整数**，并开启 `git_tag_check: true` 自动校验新 Build 号严格高于所有历史 `v*` Git 标签中的最高 Build 号；执行 `python3 scripts/bump_version.py {patch|minor|major|<X.Y.Z>}` 会自动将 `build + 1`，同版本重打或连续发布预发布包则执行 `python3 scripts/bump_version.py build` 推进 Build 号。
+- **Build（`CURRENT_PROJECT_VERSION`）**：在共享 `io.github.elijah7x.Turna` 的全渠道与全分支范围内保持**严格单调递增的无前导零正整数**，并开启 `git_tag_check: true` 自动校验新 Build 号严格高于所有历史 `v*` Git 标签中的最高 Build 号；步进版本时 `build` 自动 `+1`。连续发布同一目标版本的预发布包时执行 `python3 scripts/bump_version.py build --prerelease`。
 
 强制不变量：
 

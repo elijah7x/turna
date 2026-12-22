@@ -290,6 +290,12 @@ PY
 )"
 IFS=$'\t' read -r EXPECTED_VERSION EXPECTED_RELEASE_VERSION EXPECTED_BUILD CHANNEL <<< "$VERSION_META"
 
+released_commit="$(git -C "$REPO_ROOT" rev-parse --verify --quiet "refs/tags/v$EXPECTED_RELEASE_VERSION^{commit}" || true)"
+if [[ -n "$released_commit" && "$released_commit" != "$(git -C "$REPO_ROOT" rev-parse HEAD)" ]]; then
+  echo "ERROR: v$EXPECTED_RELEASE_VERSION is already released from another commit; step the version with scripts/bump_version.py patch." >&2
+  exit 1
+fi
+
 echo "==> preflight: verify CHANGELOG.md ($EXPECTED_RELEASE_VERSION)"
 python3 "$REPO_ROOT/scripts/build_changelog.py" --check "$EXPECTED_RELEASE_VERSION"
 
