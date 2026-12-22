@@ -4,6 +4,18 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+### English
+
+#### Bug fixes
+
+- Updates now install on any Mac without Apple's developer tools. If this update doesn't finish on its own, download it once and replace the app in Applications; your settings stay in place.
+
+### 简体中文
+
+#### 问题修复
+
+- 修复未安装 Apple 开发者工具的 Mac 无法完成自动更新的问题。如果这次更新没有自动完成，请手动下载一次并替换「应用程序」里的旧版，设置会保留。
+
 ## [1.1.0] - 2026-12-19
 
 ### English

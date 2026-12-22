@@ -65,6 +65,23 @@
   - `X.Y.Z-preview.N` / `X.Y.Z-beta.N`**必须** `prerelease == true`；若误标为 `false`，同样拒绝推送（所有频道均不可见）。
 - **静态 Feed 仅限 Stable**：`UpdateFeedSelection.evaluateCheck` 对静态 `updates.json` 强制过滤 `feed.resolvedChannel == .stable`；即使客户端当前选择 Preview 或 Beta，静态 Feed 中出现的非 Stable 条目也一律忽略。
 
+### 2.5 版本步进规则（家族统一）
+
+版本号表示用户拿到的东西变了多少，build 号表示这是第几次构建。**每次打包都要按变化大小步进版本号，不能只升 build 号。**
+
+| 改动 | 步进 | 命令 |
+| :--- | :--- | :--- |
+| 修复问题、性能与内存改进、文案或视觉微调 | `patch`：`1.2.3` → `1.2.4` | `bump patch` |
+| 新增用户可见能力、重做设置或主要导航、移除或替换已有功能 | `minor`：`1.2.3` → `1.3.0` | `bump minor` |
+| 跨代重构，或不向后兼容的数据、配置变更；`1.0.0` 留给首个长期稳定版 | `major`：`1.2.3` → `2.0.0` | `bump major` |
+| 同一个**尚未发布**的版本因打包或公证失败而重打；同一目标版本的下一个 `-preview.N` / `-beta.N` | 只升 build | `bump build` |
+
+- 同一版本里混有多种改动时，取最大的一档。`patch` / `minor` / `major` 都会让 build 自动 `+1`，build 永不回退或复用。
+- 已发布的版本号与 DMG 不可变。发现问题就发更高的版本，不替换原附件。
+- 只用 `bump` 改版本，不手改 `project.yml`。步进前更新 `CHANGELOG.md`，步进后运行 `changelog --check`。
+- 改到安装器、更新源解析或数据迁移时，先发 `-beta.N` 或 `-preview.N`，验证过从上一个正式版升级后再发 Stable。
+- 各应用只在自己的 ADR 或打包文档里补充产品特有的判断例子，不另立一套规则。
+
 ---
 
 ## 3. 更新源策略（Update Feeds Policy）
@@ -102,7 +119,7 @@
 
 ```bash
 python3 /path/to/app-update-kit/CLI/update_kit.py sync \
-  --tag v0.1.0 \
+  --tag v0.1.3 \
   --repo /path/to/app-update-kit \
   --project /path/to/consumer-app
 ```
@@ -112,7 +129,7 @@ python3 /path/to/app-update-kit/CLI/update_kit.py sync \
   ```json
   {
     "schema_version": 1,
-    "tag": "v0.1.0",
+    "tag": "v0.1.3",
     "files": {
       "CLI/update_kit.py": "<64-char-lowercase-sha256>",
       "LICENSE": "<64-char-lowercase-sha256>",
@@ -140,7 +157,7 @@ python3 /path/to/app-update-kit/CLI/update_kit.py sync \
 | `UpdateFeed.swift` | `UpdateChannel`（`stable` / `preview` / `beta`）、`AppVersion`（解析、规范化、比较、`fromBundleInfo`、`releaseChannel`、`isEligibleUpdate`）、`UpdateFeed`（`flat-v1` 模型与 `downloadURLs` 镜像聚合）、`UpdateFeedSelection`（`newest`、`resolve`、`evaluateCheck`、URL/SHA-256 校验）、`UpdateFeedRequest`（ephemeral session 与缓存/头策略）、`GitHubRelease` / `GitHubReleasesParseResult` / `GitHubReleasesFeedParser`、`UpdateCheckOutcome` / `UpdateSourceOutcome` / `UpdateCheckEvaluation` / `UpdateSourceKind`。 |
 | `ReleaseNotesDigest.swift` | `ReleaseNotesDigest` 与 `ReleaseNoteCategory`（`.newFeatures`、`.refinements`、`.bugFixes`）：双语章节切分（`hasChineseSection`、`selectedNotes`、`resolvedNotes`）、Markdown 分类摘要解析与去重（`parse`、`isStructuredOnly`）、Keep a Changelog 解析（`parseChangelog`、`entry(forVersionText:in:)`）、已安装版本匹配（`matchesInstalledVersion`）。 |
 | `UpdateChecker.swift` | `@Observable @MainActor public final class UpdateChecker`：管理手动与周期检查（`start`、`stop`、`checkNow`、`channelChanged`、`fetchAndEvaluate` 静态无状态检查），维护 `UpdateCheckState`（`.idle`、`.checking`、`.upToDate`、`.available(AvailableUpdate)`、`.pendingDigest(AppVersion)`、`.failed(UpdateError)`、`.unsupported`）。仅在 Release 构建且当前应用具备有效 **Developer ID Application** 签名（`signingTeamIdentifier`）及合法 Bundle 版本时启用，`DEBUG` 构建下自动处于 `.unsupported`。 |
-| `AppUpdater.swift`（配 `UpdateDownloader`、`AppBundleInstaller`） | 按 `docs/installer-and-downloader-spec.md` 实现下载、校验、安装与生命周期协调：HTTPS 白名单下载与多镜像顺序回退；`0700` 私有暂存目录复用与陈旧目录清理（同时保留 `preparing` 与 `ready` 目录）；DMG 精确字节数 + 流式 SHA-256 校验、私有挂载点只读 `hdiutil` 挂载与防取消卸载、`ditto` 提取；双层验签（`SecStaticCode` 固定 Apple 通用锚点 + `bundleIdentifier` + Developer ID OID + `teamIdentifier`、`Info.plist` 版本一致、`spctl` Gatekeeper 评估）；同卷备份/原子替换/失败回滚/清除 `com.apple.quarantine` 与 `install.complete` 标记；动态检查 `automaticInstallEnabled()` 控制退出安装（`installStagedOnQuit`）与空闲静默更新（10 分钟无键鼠输入 + 宿主 `canInstallSilently()`，`.background` 重启），监听 `NSWorkspace.willPowerOffNotification` 并在关机时抑制安装；手动立即更新（`installNowAndRelaunch`）采用 `.foreground` 重启并配 25 秒交接看门狗；启动时通过 `consumeLaunchMarker` 消费更新后提示并清理不匹配的旧通知。 |
+| `AppUpdater.swift`（配 `UpdateDownloader`、`AppBundleInstaller`） | 按 `docs/installer-and-downloader-spec.md` 实现下载、校验、安装与生命周期协调：HTTPS 白名单下载与多镜像顺序回退；`0700` 私有暂存目录复用与陈旧目录清理（同时保留 `preparing` 与 `ready` 目录）；DMG 精确字节数 + 流式 SHA-256 校验、私有挂载点只读 `hdiutil` 挂载与防取消卸载、`ditto` 提取；双层验签（`SecStaticCode` 固定 Apple 通用锚点 + `bundleIdentifier` + Developer ID OID + `teamIdentifier`、`Info.plist` 版本一致、`spctl` Gatekeeper 评估）；由 `/bin/sh` 执行的同卷备份/原子替换/失败回滚/清除 `com.apple.quarantine` 与 `install.complete` 标记；动态检查 `automaticInstallEnabled()` 控制退出安装（`installStagedOnQuit`）与空闲静默更新（10 分钟无键鼠输入 + 宿主 `canInstallSilently()`，`.background` 重启），监听 `NSWorkspace.willPowerOffNotification` 并在关机时抑制安装；手动立即更新（`installNowAndRelaunch`）采用 `.foreground` 重启并配 25 秒交接看门狗；启动时通过 `consumeLaunchMarker` 消费更新后提示并清理不匹配的旧通知。 |
 
 ### 5.3 `UpdateError` 强类型错误契约
 
@@ -151,6 +168,25 @@ python3 /path/to/app-update-kit/CLI/update_kit.py sync \
 - **DMG 校验与提取**：`fileSizeMismatch(expected: Int64, actual: Int64)`、`checksumMismatch(expected: String, actual: String)`、`diskImageAttachFailed(exitCode: Int32)`、`missingAppBundleInDiskImage(expectedName: String)`、`extractionFailed(exitCode: Int32)`、`verificationTimedOut`
 - **签名与 Bundle 验证**：`unsignedBundle`、`invalidSigningRequirement`、`invalidCodeSignature(status: Int32)`、`gatekeeperRejected(exitCode: Int32)`、`bundleIdentifierMismatch(expected: String, actual: String?)`、`bundleVersionMismatch(expected: AppVersion, actual: AppVersion?)`
 - **原子替换与重启**：`destinationNotWritable(path: String)`、`stagingFailed(String)`、`backupFailed(String)`、`swapFailed(String)`、`rollbackFailed(String)`、`relaunchTimedOut`、`installHelperFailed(exitCode: Int32)`、`ioFailure(String)`
+
+### 5.4 安装器只依赖 macOS 自带程序
+
+普通用户的 Mac 没有 Xcode 或命令行工具，更新流程也不能要求他们安装。
+
+- 替换程序用 `/bin/sh` 执行，只调用 `codesign`、`ditto`、`PlistBuddy`、`mv`、`xattr`、`open` 等系统自带程序，全部写绝对路径。
+- **应用运行时禁止调用 `/usr/bin/python3`、`git`、`xcrun`、`swift`、`clang` 等。** 这些路径在每台 Mac 上都存在，但没装开发者工具时只是占位程序：弹出安装提示后直接退出。检查 `/usr/bin/python3` 是否存在不能说明它可用。
+- 判断一个程序是否为占位程序：`grep -qa libxcselect <路径>`，命中即不可用。`updaterCallsOnlyProgramsThatShipWithMacOS` 测试会检查库里调用的每个程序。
+- 开发机都装有 Xcode，在开发机上更新成功不能证明普通用户也能更新。
+- 本节只约束随应用分发的代码。`CLI/` 是开发者工具，继续使用 Python。
+
+### 5.5 已发布客户端的更新器改不了
+
+替换程序编译在应用里，**从旧版升到新版时，执行的是旧版的安装逻辑**，修复从再下一次更新才生效。
+
+- `v0.1.2` 及更早版本使用 `/usr/bin/python3` 替换程序。装有开发者工具的 Mac 可以正常升级；没装的 Mac 会在应用退出后停在系统的安装提示上，应用保持旧版，需要手动重新打开。（按代码推断，尚未在没装开发者工具的 Mac 上复现。）
+- 这类用户手动下载一次新版 DMG、拖入「应用程序」覆盖即可。Bundle ID 与签名不变，设置与系统权限都会保留，之后恢复自动更新。
+- 首个改用新安装器的版本，要在更新说明里写明这条手动办法；旧客户端安装前会显示这段说明。
+- 不要为了绕开旧安装器而改动线上更新源的格式或地址，那会让本来能正常升级的用户也收不到更新。
 
 ---
 

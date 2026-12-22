@@ -65,7 +65,7 @@ public struct AppBundleInstaller: AppBundleInstalling, DetachedAppBundleInstalli
 
         let arguments = buildSwapperArguments(request: request, signingRequirement: requirement)
         let output = try await SubprocessRunner.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/python3"),
+            executableURL: Self.swapperShellURL,
             arguments: arguments,
             timeout: executionTimeout
         )
@@ -114,7 +114,7 @@ public struct AppBundleInstaller: AppBundleInstalling, DetachedAppBundleInstalli
         )
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.executableURL = Self.swapperShellURL
         process.arguments = buildSwapperArguments(request: request, signingRequirement: requirement)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -270,6 +270,7 @@ public struct AppBundleInstaller: AppBundleInstalling, DetachedAppBundleInstalli
         [
             "-c",
             Self.swapperScript,
+            "appupdatekit-swapper",
             "--staged", request.stagedAppURL.path,
             "--destination", request.destinationAppURL.path,
             "--bundle-id", request.bundleIdentifier,
@@ -363,456 +364,225 @@ public struct AppBundleInstaller: AppBundleInstalling, DetachedAppBundleInstalli
         return .installHelperFailed(exitCode: exitCode)
     }
 
-    // MARK: - Clean-Room Python 3 Out-of-Process Swapper
+    // MARK: - Out-of-Process Swapper
 
-    /// Clean-room out-of-process swapper executed via `/usr/bin/python3 -c <script> <argv...>`.
-    /// All paths and parameters are received strictly through `argparse` `argv` (zero shell interpolation).
-    private static let swapperScript = #"""
-import argparse
-import json
-import os
-import plistlib
-import shutil
-import signal
-import subprocess
-import sys
-import time
-import uuid
+    /// The shell that runs the swapper.
+    ///
+    /// The swapper must work on a Mac that has never had Xcode or its command line tools, so it may
+    /// call only programs that ship with macOS. Paths such as `/usr/bin/python3` and `/usr/bin/git`
+    /// exist on every Mac but are placeholders that ask to install the developer tools and exit.
+    static let swapperShellURL = URL(fileURLWithPath: "/bin/sh")
 
+    /// Swapper executed as `/bin/sh -c <script> <name> <flag> <value>...` (POSIX shell syntax only).
+    /// Paths and parameters arrive strictly through `argv`; nothing is interpolated into the script.
+    static let swapperScript = #"""
+error_prefix='APPUPDATEKIT_ERROR_JSON:'
+staged='' destination='' bundle_id='' expected_short='' expected_release='' expected_build=''
+release_key='' requirement='' relaunch_mode=none wait_pid=0 wait_timeout=60 fault=''
 
-def is_ascii_digits(text):
-    return bool(text) and all("0" <= ch <= "9" for ch in text)
+while [ "$#" -ge 2 ]; do
+    case "$1" in
+        --staged) staged=$2 ;;
+        --destination) destination=$2 ;;
+        --bundle-id) bundle_id=$2 ;;
+        --expected-short-version) expected_short=$2 ;;
+        --expected-release-version) expected_release=$2 ;;
+        --expected-build) expected_build=$2 ;;
+        --release-version-key) release_key=$2 ;;
+        --signing-requirement) requirement=$2 ;;
+        --relaunch-mode) relaunch_mode=$2 ;;
+        --wait-pid) wait_pid=$2 ;;
+        --wait-timeout) wait_timeout=$2 ;;
+        --fault-inject) fault=$2 ;;
+        *) exit 64 ;;
+    esac
+    shift 2
+done
 
+for required in "$staged" "$destination" "$bundle_id" "$expected_short" \
+    "$expected_release" "$expected_build" "$requirement"; do
+    [ -n "$required" ] || exit 64
+done
+case "$staged" in /?*) ;; *) exit 64 ;; esac
+case "$destination" in /?*) ;; *) exit 64 ;; esac
 
-def is_prerelease_ident(part):
-    if not part:
-        return False
-    for ch in part:
-        if not (("0" <= ch <= "9") or ("A" <= ch <= "Z") or ("a" <= ch <= "z") or ch == "-"):
-            return False
-    if is_ascii_digits(part) and len(part) > 1 and part[0] == "0":
-        return False
-    return True
+staged_parent=${staged%/*}
+destination_parent=${destination%/*}
+[ -n "$destination_parent" ] || destination_parent=/
+app_name=${destination##*/}
+work_dir=''
+backup_dir=''
 
+path_exists() { [ -e "$1" ] || [ -L "$1" ]; }
 
-def parse_app_version(version_str, build_str):
-    if not isinstance(version_str, str) or not isinstance(build_str, str):
-        return None
-    trimmed = version_str.strip()
-    if trimmed.startswith(("v", "V")):
-        trimmed = trimmed[1:]
-    if not trimmed:
-        return None
+remove_path() {
+    [ -n "$1" ] && [ "$1" != / ] || return 0
+    /bin/rm -rf "$1" >/dev/null 2>&1
+    return 0
+}
 
-    sections = trimmed.split("-", 1)
-    numeric_parts = sections[0].split(".")
-    marketing = []
-    for part in numeric_parts:
-        if not is_ascii_digits(part):
-            return None
-        if len(part) > 1 and part[0] == "0":
-            return None
-        marketing.append(int(part))
+# Renames $1 to $2, never moving into an existing directory at $2.
+rename_path() {
+    if path_exists "$2"; then
+        printf '%s already exists\n' "$2"
+        return 1
+    fi
+    /bin/mv "$1" "$2" 2>&1
+}
 
-    prerelease = []
-    if len(sections) == 2:
-        for part in sections[1].split("."):
-            if not is_prerelease_ident(part):
-                return None
-            prerelease.append(part)
+json_escape() {
+    printf '%s' "$1" | LC_ALL=C /usr/bin/tr '\000-\037\177' ' ' \
+        | LC_ALL=C /usr/bin/sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
 
-    trimmed_build = build_str.strip()
-    if not is_ascii_digits(trimmed_build):
-        return None
-    build = int(trimmed_build)
+json_field() {
+    [ -z "$2" ] || printf ',"%s":"%s"' "$1" "$(json_escape "$2")"
+}
 
-    normalized = list(marketing)
-    while normalized and normalized[-1] == 0:
-        normalized.pop()
-    return (normalized, prerelease, build)
+mark_complete() {
+    [ ! -d "$staged_parent" ] || : > "$staged_parent/install.complete"
+}
 
+relaunch() {
+    path_exists "$destination" || return 0
+    attempt=0
+    while [ "$attempt" -lt 3 ]; do
+        case "$relaunch_mode" in
+            foreground) /usr/bin/open "$destination" >/dev/null 2>&1 && return 0 ;;
+            background) /usr/bin/open -g "$destination" >/dev/null 2>&1 && return 0 ;;
+            *) return 0 ;;
+        esac
+        attempt=$((attempt + 1))
+        /bin/sleep 1
+    done
+    return 0
+}
 
-def version_from_bundle_info(short_ver, release_ver, build_ver):
-    short_parsed = parse_app_version(short_ver, build_ver)
-    if short_parsed is None or short_parsed[1]:
-        return None
-    trimmed_rel = release_ver.strip() if isinstance(release_ver, str) else ""
-    if not trimmed_rel or trimmed_rel.startswith("$("):
-        return short_parsed
-    rel_parsed = parse_app_version(trimmed_rel, build_ver)
-    if rel_parsed is None or rel_parsed[0] != short_parsed[0]:
-        return None
-    return rel_parsed
+# fail <exit> <code> <detail> <discard-staged yes|no> <reopen yes|no> [extra JSON fields]
+fail() {
+    [ "$4" = no ] || remove_path "$staged"
+    mark_complete
+    [ "$5" = no ] || relaunch
+    printf '%s{"code":"%s","detail":"%s"%s}\n' \
+        "$error_prefix" "$2" "$(json_escape "$3")" "${6:-}" >&2
+    exit "$1"
+}
 
+read_info() {
+    /usr/libexec/PlistBuddy -c "Print :$1" "$staged/Contents/Info.plist" 2>/dev/null
+}
 
-def pid_is_alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+# Canonical spelling of a version: no surrounding space, "v" prefix or trailing ".0" components.
+canonical_version() {
+    value=$(printf '%s' "$1" | /usr/bin/sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^[vV]//')
+    core=${value%%-*}
+    suffix=${value#"$core"}
+    while [ "$core" != "${core%.0}" ]; do core=${core%.0}; done
+    printf '%s%s' "$core" "$suffix"
+}
 
+canonical_build() {
+    printf '%s' "$1" | /usr/bin/sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^0*\([0-9]\)/\1/'
+}
 
-def remove_path(path):
-    if not path or not os.path.lexists(path):
-        return
-    try:
-        if os.path.isdir(path) and not os.path.islink(path):
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            os.unlink(path)
-    except OSError:
-        pass
+if [ "$wait_pid" -gt 0 ]; then
+    trap '' HUP
+    remaining=$((wait_timeout * 4))
+    while /bin/kill -0 "$wait_pid" 2>/dev/null; do
+        if [ "$remaining" -le 0 ]; then
+            fail 10 wait_timeout "Process $wait_pid did not exit within ${wait_timeout}s" yes no
+        fi
+        remaining=$((remaining - 1))
+        /bin/sleep 0.25
+    done
+fi
 
+if [ ! -d "$destination_parent" ] || [ ! -w "$destination_parent" ] || [ ! -x "$destination_parent" ]; then
+    fail 11 destination_not_writable "$destination_parent" no yes
+fi
 
-def write_complete_marker(staged_parent):
-    if not staged_parent or not os.path.isdir(staged_parent):
-        return
-    marker = os.path.join(staged_parent, "install.complete")
-    try:
-        with open(marker, "wb"):
-            pass
-    except OSError:
-        pass
+actual_id=$(read_info CFBundleIdentifier)
+if [ "$actual_id" != "$bundle_id" ]; then
+    fail 12 bundle_id_mismatch "Expected $bundle_id, got $actual_id" yes yes \
+        "$(json_field actualBundleID "$actual_id")"
+fi
 
+actual_short=$(read_info CFBundleShortVersionString)
+actual_build=$(read_info CFBundleVersion)
+actual_release=''
+[ -z "$release_key" ] || actual_release=$(read_info "$release_key")
+case "$actual_release" in
+    '' | '$('*) effective_release=$actual_short ;;
+    *) effective_release=$actual_release ;;
+esac
+if [ "$(canonical_version "$actual_short")" != "$(canonical_version "$expected_short")" ] \
+    || [ "$(canonical_version "$effective_release")" != "$(canonical_version "$expected_release")" ] \
+    || [ "$(canonical_build "$actual_build")" != "$(canonical_build "$expected_build")" ]; then
+    fail 13 bundle_version_mismatch 'Staged bundle version does not match expected version' yes yes \
+        "$(json_field actualShortVersion "$actual_short")$(json_field actualReleaseVersion "$actual_release")$(json_field actualBuild "$actual_build")"
+fi
 
-def relaunch_bundle(mode, dest_path):
-    if mode == "none" or not os.path.exists(dest_path):
-        return
-    cmd = ["/usr/bin/open", dest_path] if mode == "foreground" else ["/usr/bin/open", "-g", dest_path]
-    try:
-        subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError:
-        pass
+output=$(/usr/bin/codesign --verify --deep --strict "-R=$requirement" "$staged" 2>&1)
+status=$?
+if [ "$status" -ne 0 ]; then
+    fail 14 invalid_code_signature "$output" yes yes ",\"codesignStatus\":$status"
+fi
 
+if ! work_dir=$(/usr/bin/mktemp -d "$destination_parent/.appupdatekit-stage-XXXXXXXXXXXX" 2>/dev/null); then
+    fail 20 staging_failed "Cannot create a staging directory in $destination_parent" yes yes
+fi
+if ! output=$(/usr/bin/ditto "$staged" "$work_dir/$app_name" 2>&1); then
+    remove_path "$work_dir"
+    fail 21 staging_failed "$output" yes yes
+fi
+if ! backup_dir=$(/usr/bin/mktemp -d "$destination_parent/.appupdatekit-backup-XXXXXXXXXXXX" 2>/dev/null); then
+    remove_path "$work_dir"
+    fail 22 backup_failed "Cannot create a backup directory in $destination_parent" yes yes
+fi
 
-def emit_error_and_exit(
-    exit_code,
-    code,
-    detail="",
-    *,
-    staged_path,
-    staged_parent,
-    dest_path,
-    relaunch_mode,
-    cleanup_staged=False,
-    relaunch_existing=False,
-    write_marker=True,
-    extra=None,
-):
-    if cleanup_staged:
-        remove_path(staged_path)
-    if relaunch_existing:
-        relaunch_bundle(relaunch_mode, dest_path)
-    if write_marker:
-        write_complete_marker(staged_parent)
-    payload = {"code": code, "detail": detail}
-    if extra:
-        payload.update(extra)
-    sys.stderr.write("APPUPDATEKIT_ERROR_JSON:" + json.dumps(payload) + "\n")
-    sys.stderr.flush()
-    sys.exit(exit_code)
+# A logout must not interrupt the two renames, which would leave no app at the destination.
+trap '' TERM
+had_existing=no
+if path_exists "$destination"; then
+    had_existing=yes
+    if ! output=$(rename_path "$destination" "$backup_dir/$app_name"); then
+        remove_path "$work_dir"
+        remove_path "$backup_dir"
+        fail 23 backup_failed "$output" yes yes
+    fi
+fi
 
+if [ "$fault" = failSwapMove ]; then
+    output='Injected mid-swap move failure'
+    swapped=no
+elif output=$(rename_path "$work_dir/$app_name" "$destination"); then
+    swapped=yes
+else
+    swapped=no
+fi
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--staged", required=True)
-    parser.add_argument("--destination", required=True)
-    parser.add_argument("--bundle-id", required=True)
-    parser.add_argument("--expected-short-version", required=True)
-    parser.add_argument("--expected-release-version", required=True)
-    parser.add_argument("--expected-build", required=True)
-    parser.add_argument("--release-version-key", default="")
-    parser.add_argument("--signing-requirement", required=True)
-    parser.add_argument("--relaunch-mode", choices=["none", "foreground", "background"], default="none")
-    parser.add_argument("--wait-pid", type=int, default=0)
-    parser.add_argument("--wait-timeout", type=int, default=60)
-    parser.add_argument("--fault-inject", default="")
-    args = parser.parse_args()
+if [ "$swapped" = no ]; then
+    swap_detail=$output
+    remove_path "$work_dir"
+    if [ "$had_existing" = yes ]; then
+        remove_path "$destination"
+        if ! output=$(rename_path "$backup_dir/$app_name" "$destination"); then
+            # The only copy of the previous app stays in the backup directory.
+            fail 25 rollback_failed "Swap failed ($swap_detail); rollback failed ($output)" yes no
+        fi
+    fi
+    remove_path "$backup_dir"
+    fail 24 swap_failed "$swap_detail" yes yes
+fi
+trap - TERM
 
-    staged_path = os.path.normpath(os.path.abspath(args.staged))
-    dest_path = os.path.normpath(os.path.abspath(args.destination))
-    staged_parent = os.path.dirname(staged_path)
-    dest_parent = os.path.dirname(dest_path)
-    dest_name = os.path.basename(dest_path)
-
-    if args.wait_pid > 0:
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        try:
-            os.setsid()
-        except OSError:
-            pass
-
-        max_iterations = max(1, args.wait_timeout * 4)
-        for _ in range(max_iterations):
-            if not pid_is_alive(args.wait_pid):
-                break
-            time.sleep(0.25)
-        else:
-            emit_error_and_exit(
-                10,
-                "wait_timeout",
-                f"Parent process {args.wait_pid} did not exit within {args.wait_timeout}s",
-                staged_path=staged_path,
-                staged_parent=staged_parent,
-                dest_path=dest_path,
-                relaunch_mode=args.relaunch_mode,
-                cleanup_staged=True,
-                relaunch_existing=False,
-                write_marker=True,
-            )
-
-    if not os.path.isdir(dest_parent) or not os.access(dest_parent, os.W_OK | os.X_OK):
-        emit_error_and_exit(
-            11,
-            "destination_not_writable",
-            dest_parent,
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=False,
-            relaunch_existing=True,
-            write_marker=True,
-        )
-
-    info_plist_path = os.path.join(staged_path, "Contents", "Info.plist")
-    try:
-        with open(info_plist_path, "rb") as fp:
-            plist = plistlib.load(fp)
-    except Exception as exc:
-        emit_error_and_exit(
-            12,
-            "bundle_id_mismatch",
-            str(exc),
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=True,
-            relaunch_existing=True,
-            write_marker=True,
-            extra={"actualBundleID": None},
-        )
-
-    actual_bundle_id = plist.get("CFBundleIdentifier") if isinstance(plist, dict) else None
-    if not isinstance(actual_bundle_id, str) or actual_bundle_id != args.bundle_id:
-        emit_error_and_exit(
-            12,
-            "bundle_id_mismatch",
-            f"Expected {args.bundle_id}, got {actual_bundle_id}",
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=True,
-            relaunch_existing=True,
-            write_marker=True,
-            extra={"actualBundleID": actual_bundle_id if isinstance(actual_bundle_id, str) else None},
-        )
-
-    actual_short = plist.get("CFBundleShortVersionString")
-    actual_build = plist.get("CFBundleVersion")
-    actual_release = plist.get(args.release_version_key) if args.release_version_key else None
-    actual_parsed = version_from_bundle_info(actual_short, actual_release, actual_build)
-    expected_parsed = parse_app_version(args.expected_release_version, args.expected_build)
-    if actual_parsed is None or expected_parsed is None or actual_parsed != expected_parsed:
-        emit_error_and_exit(
-            13,
-            "bundle_version_mismatch",
-            "Staged bundle version does not match expected version",
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=True,
-            relaunch_existing=True,
-            write_marker=True,
-            extra={
-                "actualShortVersion": actual_short if isinstance(actual_short, str) else None,
-                "actualReleaseVersion": actual_release if isinstance(actual_release, str) else None,
-                "actualBuild": actual_build if isinstance(actual_build, str) else None,
-            },
-        )
-
-    codesign_proc = subprocess.run(
-        [
-            "/usr/bin/codesign",
-            "--verify",
-            "--deep",
-            "--strict",
-            f"-R={args.signing_requirement}",
-            staged_path,
-        ],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-    )
-    if codesign_proc.returncode != 0:
-        emit_error_and_exit(
-            14,
-            "invalid_code_signature",
-            codesign_proc.stderr.strip(),
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=True,
-            relaunch_existing=True,
-            write_marker=True,
-            extra={"codesignStatus": codesign_proc.returncode},
-        )
-
-    nonce = uuid.uuid4().hex
-    temp_dir = os.path.join(dest_parent, f".appupdatekit-stage-{nonce}")
-    backup_dir = os.path.join(dest_parent, f".appupdatekit-backup-{nonce}")
-
-    try:
-        os.mkdir(temp_dir, 0o700)
-    except OSError as exc:
-        emit_error_and_exit(
-            20,
-            "staging_failed",
-            str(exc),
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=True,
-            relaunch_existing=True,
-            write_marker=True,
-        )
-
-    temp_app = os.path.join(temp_dir, dest_name)
-    ditto_proc = subprocess.run(
-        ["/usr/bin/ditto", staged_path, temp_app],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-    )
-    if ditto_proc.returncode != 0:
-        remove_path(temp_dir)
-        emit_error_and_exit(
-            21,
-            "staging_failed",
-            ditto_proc.stderr.strip() or f"ditto exited with {ditto_proc.returncode}",
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=True,
-            relaunch_existing=True,
-            write_marker=True,
-        )
-
-    try:
-        os.mkdir(backup_dir, 0o700)
-    except OSError as exc:
-        remove_path(temp_dir)
-        emit_error_and_exit(
-            22,
-            "backup_failed",
-            str(exc),
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=True,
-            relaunch_existing=True,
-            write_marker=True,
-        )
-
-    backup_app = os.path.join(backup_dir, dest_name)
-    had_existing = os.path.lexists(dest_path)
-    if had_existing:
-        try:
-            os.rename(dest_path, backup_app)
-        except OSError as exc:
-            remove_path(temp_dir)
-            remove_path(backup_dir)
-            emit_error_and_exit(
-                23,
-                "backup_failed",
-                str(exc),
-                staged_path=staged_path,
-                staged_parent=staged_parent,
-                dest_path=dest_path,
-                relaunch_mode=args.relaunch_mode,
-                cleanup_staged=True,
-                relaunch_existing=True,
-                write_marker=True,
-            )
-
-    try:
-        if args.fault_inject == "failSwapMove":
-            raise OSError("Injected mid-swap move failure")
-        os.rename(temp_app, dest_path)
-    except Exception as swap_exc:
-        remove_path(dest_path)
-        rollback_exc = None
-        if had_existing and os.path.lexists(backup_app):
-            try:
-                os.rename(backup_app, dest_path)
-            except Exception as rb_exc:
-                rollback_exc = rb_exc
-
-        if rollback_exc is None:
-            remove_path(backup_dir)
-        remove_path(temp_dir)
-
-        if rollback_exc is not None:
-            emit_error_and_exit(
-                25,
-                "rollback_failed",
-                f"Swap failed ({swap_exc}); rollback failed ({rollback_exc})",
-                staged_path=staged_path,
-                staged_parent=staged_parent,
-                dest_path=dest_path,
-                relaunch_mode=args.relaunch_mode,
-                cleanup_staged=True,
-                relaunch_existing=False,
-                write_marker=True,
-            )
-
-        emit_error_and_exit(
-            24,
-            "swap_failed",
-            str(swap_exc),
-            staged_path=staged_path,
-            staged_parent=staged_parent,
-            dest_path=dest_path,
-            relaunch_mode=args.relaunch_mode,
-            cleanup_staged=True,
-            relaunch_existing=True,
-            write_marker=True,
-        )
-
-    remove_path(backup_dir)
-    remove_path(temp_dir)
-    remove_path(staged_path)
-
-    subprocess.run(
-        ["/usr/bin/xattr", "-dr", "com.apple.quarantine", dest_path],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-    write_complete_marker(staged_parent)
-    relaunch_bundle(args.relaunch_mode, dest_path)
-    sys.exit(0)
-
-
-if __name__ == "__main__":
-    main()
+remove_path "$backup_dir"
+remove_path "$work_dir"
+remove_path "$staged"
+/usr/bin/xattr -dr com.apple.quarantine "$destination" >/dev/null 2>&1
+mark_complete
+relaunch
+exit 0
 """#
 }
 
