@@ -383,29 +383,29 @@ echo "==> verify exported Turna.app signature & entitlements ($RELEASE_BASENAME)
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 cs_details="$(codesign -dv --verbose=4 "$APP" 2>&1)"
-printf '%s\n' "$cs_details" | grep -q '^Authority=Developer ID Application:' || {
+grep -q '^Authority=Developer ID Application:' <<< "$cs_details" || {
   echo "ERROR: Exported app is not signed with a Developer ID Application authority." >&2
   exit 1
 }
-printf '%s\n' "$cs_details" | grep -q "^TeamIdentifier=${TEAM_ID}$" || {
+grep -q "^TeamIdentifier=${TEAM_ID}$" <<< "$cs_details" || {
   echo "ERROR: Exported app TeamIdentifier does not match $TEAM_ID." >&2
   exit 1
 }
-printf '%s\n' "$cs_details" | grep -q 'flags=.*runtime' || {
+grep -q 'flags=.*runtime' <<< "$cs_details" || {
   echo "ERROR: Exported app does not have Hardened Runtime enabled." >&2
   exit 1
 }
-printf '%s\n' "$cs_details" | grep -Eq '^Timestamp=.+' || {
+grep -Eq '^Timestamp=.+' <<< "$cs_details" || {
   echo "ERROR: Exported app is missing a secure TSA timestamp." >&2
   exit 1
 }
-if printf '%s\n' "$cs_details" | grep -q '^Timestamp=none$'; then
+if grep -q '^Timestamp=none$' <<< "$cs_details"; then
   echo "ERROR: Exported app has Timestamp=none instead of a secure TSA timestamp." >&2
   exit 1
 fi
 
 cs_entitlements="$(codesign -d --entitlements - "$APP" 2>&1)"
-if printf '%s\n' "$cs_entitlements" | grep -q 'get-task-allow'; then
+if grep -q 'get-task-allow' <<< "$cs_entitlements"; then
   echo "ERROR: Exported app contains forbidden get-task-allow entitlement." >&2
   exit 1
 fi

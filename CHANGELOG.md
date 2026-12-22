@@ -4,7 +4,15 @@ All notable changes to Turna are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
 ### English
+
+#### Refinements
+
+- Settings now uses a clean single-page layout uniting General, Auto-Switch with collapsible Switching Rules, and About without a separate left sidebar.
+- The About section adopts a refreshed colophon with MITNC-1.0 license details, alongside a top-right hushwood studio entry showcasing the Hushwood app family.
+- Account setup is more direct: overview cards offer quick `+` triggers to add accounts, Antigravity OAuth client configuration lives inside Add Account, and legacy local login scanning along with redundant provider toggles have been retired.
 
 #### Bug fixes
 
@@ -12,9 +20,15 @@ All notable changes to Turna are documented in this file.
 
 ### 简体中文
 
+#### 优化改进
+
+- 「设置」改为居中单页布局，将「通用」、「自动切号」（含可折叠的「切号规则」）与「关于」整合为一页，移除原有左侧栏。
+- 「关于」区域换上新版版式与 MITNC-1.0 许可说明，并在设置右上角新增 hushwood studio 品牌页入口。
+- 账号添加路径更为直接：总览卡片支持点击 `+` 直接添加账号，Antigravity OAuth 客户端配置并入「添加账号」表单，同时移除旧版扫描本机登录界面与冗余开关。
+
 #### 问题修复
 
-- 修复未安装 Apple 开发者工具的 Mac 无法完成自动更新的问题。如果这次更新没有自动完成，请手动下载一次并替换「应用程序」里的旧版，设置会保留。
+- 未安装 Apple 开发者工具的 Mac 现已支持正常完成自动更新。如果这次更新没有自动完成，请手动下载一次并替换「应用程序」里的旧版，设置会保留。
 
 ## [1.1.0] - 2026-12-19
 
