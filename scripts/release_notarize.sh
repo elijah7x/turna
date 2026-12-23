@@ -440,31 +440,13 @@ ditto -c -k --keepParent "$APP" "$FINAL_ZIP"
 FINAL_DMG=""
 DMG_RECEIPT=""
 if [[ "$NO_DMG" -eq 0 ]]; then
-  DMG_STAGE="$WORK_DIR/dmg-stage"
-  DMG_RW="$WORK_DIR/${RELEASE_BASENAME}-rw.dmg"
   DMG_WORK="$WORK_DIR/${RELEASE_BASENAME}.dmg"
   FINAL_DMG="$RELEASES_DIR/${RELEASE_BASENAME}.dmg"
   DMG_RECEIPT="$RELEASES_DIR/${RELEASE_BASENAME}-dmg-notary.json"
   DMG_LOG="$RELEASES_DIR/${RELEASE_BASENAME}-dmg-notary-log.json"
 
-  echo "==> stage ULMO DMG"
-  mkdir -p "$DMG_STAGE"
-  ditto "$APP" "$DMG_STAGE/Turna.app"
-  ln -s /Applications "$DMG_STAGE/Applications"
-
-  echo "==> create UDRW DMG"
-  hdiutil create \
-    -volname "Turna" \
-    -srcfolder "$DMG_STAGE" \
-    -ov \
-    -format UDRW \
-    -fs HFS+ \
-    "$DMG_RW"
-
-  echo "==> convert DMG to compressed ULMO"
-  hdiutil convert "$DMG_RW" \
-    -format ULMO \
-    -o "$DMG_WORK"
+  echo "==> create styled ULMO DMG"
+  "$SCRIPT_DIR/package_dmg.sh" --app "$APP" --output "$DMG_WORK"
 
   echo "==> sign DMG"
   codesign --force --sign "$IDENTITY" --timestamp "$DMG_WORK"
