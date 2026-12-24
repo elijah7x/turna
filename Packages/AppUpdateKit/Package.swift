@@ -27,7 +27,7 @@ if hasLocalTests {
 
 let package = Package(
     name: "AppUpdateKit",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v14)],
     products: [
         .library(
             name: "AppUpdateKit",

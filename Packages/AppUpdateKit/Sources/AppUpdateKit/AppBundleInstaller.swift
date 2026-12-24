@@ -1,6 +1,5 @@
 import Foundation
 import Security
-import Synchronization
 import os
 
 /// Extension of `AppBundleInstalling` for installers capable of spawning a detached
@@ -634,9 +633,9 @@ private final class SupervisedProcessController: @unchecked Sendable {
     private let executableURL: URL
     private let arguments: [String]
     private let timeout: Duration
-    private let state = Mutex(State())
-    private let stdoutBuffer = Mutex(Data())
-    private let stderrBuffer = Mutex(Data())
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let stdoutBuffer = OSAllocatedUnfairLock(initialState: Data())
+    private let stderrBuffer = OSAllocatedUnfairLock(initialState: Data())
 
     init(executableURL: URL, arguments: [String], timeout: Duration) {
         self.executableURL = executableURL
